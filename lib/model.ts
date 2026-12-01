@@ -13,14 +13,22 @@
 // Implied value = TVL x category multiple x growth factor x age factor
 //                 x breadth factor, rounded to whole dollars.
 //
-//   category multiple  median mcap/TVL of the tokenised protocols in the same
-//                      category (at least 3 of them, else the global median),
-//                      clamped to [0.05, 1.50]
-//   growth factor      1 + 0.4 x clamp(change_7d, -25, +100) / 100
-//                      (a protocol growing 50% in a week counts 1.20x, one
-//                      shrinking 25% counts 0.90x; no 7-day figure counts 1)
-//   age factor         1 + 0.15 x min(age in days, 1095) / 1095
-//                      (up to 1.15x for three years tracked with no token)
+//   category multiple  the tokenised protocols in the same category set the
+//                      price, but a category with only one or two of them
+//                      cannot: its median is blended toward the global
+//                      median by credibility n / (n + 5), so a lone
+//                      comparable counts for a sixth of the price and a
+//                      category of fifteen for three quarters. The blend is
+//                      clamped to [0.05, 1.50].
+//   growth factor      1 + 0.5 x clamp(change_7d - the category's median
+//                      7-day change, -25, +100) / 100: what matters is
+//                      beating the category's own tide, not the week's
+//                      direction — in a week the whole category fell 8%,
+//                      a protocol flat counts 1.04x. No 7-day figure
+//                      counts 1.
+//   age factor         1 + 0.20 x ln(1 + age / 365) / ln(4), age capped at
+//                      three years (up to 1.20x): each extra year with no
+//                      token recorded matters, but less than the last.
 //   breadth factor     1 + 0.03 x min(chains - 1, 5)
 //                      (up to 1.15x for six or more chains)
 //
@@ -57,7 +65,13 @@ export interface Derivation {
   multiple: number;
   multipleN: number;
   multipleCategory: string;
+  /** Credibility weight n / (n + 5) given to the category's own median. */
+  multipleZ: number;
   growthPct: number | null;
+  /** The category's median 7-day change: the tide the protocol beat or missed. */
+  tidePct: number;
+  /** change_7d minus the tide, null when the protocol reports no 7-day figure. */
+  relativeGrowthPct: number | null;
   growthFactor: number;
   ageDays: number | null;
   ageFactor: number;
@@ -93,8 +107,13 @@ export interface ComparableRow {
 
 export interface CategoryMultiple {
   category: string;
+  /** Credibility-weighted blend of the category median and the global median. */
   multiple: number;
   n: number;
+  /** Weight n / (n + 5) on the category's own median. */
+  credibility: number;
+  /** Median 7-day TVL change of every protocol in the category: its tide. */
+  changeMedian: number;
 }
 
 export interface RadarData {
@@ -115,7 +134,7 @@ export interface RadarData {
   live: ComparableRow[];
 }
 
-export const MODEL_VERSION = 'launch-radar-2';
+export const MODEL_VERSION = 'launch-radar-3';
 export const BOARD_ROWS = 200;
 export const MULT_MIN = 0.05;
 export const MULT_MAX = 1.5;
@@ -167,42 +186,76 @@ export function passesWatchlistRule(p: SnapshotProtocol): boolean {
   return true;
 }
 
-/** Median mcap/TVL per category over tokenised protocols, plus the global median. */
-export function categoryMultiples(snapshot: Snapshot): { byCategory: Map<string, CategoryMultiple>; global: number } {
+/**
+ * Category multiples with credibility weighting, plus each category's tide.
+ * A category's median mcap/TVL is worth trusting in proportion to how many
+ * tokenised comparables it has: the multiple is the global median blended
+ * with the category median at weight n / (n + 5), so one comparable moves
+ * the price a sixth of the way and fifteen move it three quarters. The
+ * tide is the median 7-day TVL change of every protocol in the category,
+ * tokenised or not: the water the protocol is swimming in.
+ */
+export function categoryMultiples(snapshot: Snapshot): {
+  byCategory: Map<string, CategoryMultiple>;
+  global: number;
+  globalChange: number;
+} {
   const perCategory = new Map<string, number[]>();
+  const changesByCategory = new Map<string, number[]>();
   const all: number[] = [];
+  const allChanges: number[] = [];
   for (const p of snapshot.protocols) {
+    const key = p.category ?? 'Uncategorised';
+    if (p.change_7d !== null) {
+      const list = changesByCategory.get(key) ?? [];
+      list.push(p.change_7d);
+      changesByCategory.set(key, list);
+      allChanges.push(p.change_7d);
+    }
     if (!hasToken(p) || p.mcap_usd === null || p.tvl_usd <= 0) continue;
     const ratio = p.mcap_usd / p.tvl_usd;
     if (!Number.isFinite(ratio) || ratio <= 0) continue;
     all.push(ratio);
-    const key = p.category ?? 'Uncategorised';
     const list = perCategory.get(key) ?? [];
     list.push(ratio);
     perCategory.set(key, list);
   }
   const global = clamp(median(all), MULT_MIN, MULT_MAX);
+  const globalChange = median(allChanges);
   const byCategory = new Map<string, CategoryMultiple>();
-  for (const [category, ratios] of perCategory) {
-    if (ratios.length < 3) continue;
-    byCategory.set(category, { category, multiple: clamp(median(ratios), MULT_MIN, MULT_MAX), n: ratios.length });
+  const categories = new Set([...perCategory.keys(), ...changesByCategory.keys()]);
+  for (const category of categories) {
+    const ratios = perCategory.get(category) ?? [];
+    const n = ratios.length;
+    const credibility = n / (n + 5);
+    const own = ratios.length > 0 ? clamp(median(ratios), MULT_MIN, MULT_MAX) : global;
+    const changeList = changesByCategory.get(category) ?? [];
+    byCategory.set(category, {
+      category,
+      multiple: global + credibility * (own - global),
+      n,
+      credibility,
+      changeMedian: changeList.length > 0 ? median(changeList) : globalChange,
+    });
   }
-  return { byCategory, global };
+  return { byCategory, global, globalChange };
 }
 
 /** The implied value of one pre-token protocol, with every factor shown. */
 export function deriveImplied(
   p: SnapshotProtocol,
   asOf: string,
-  multiples: { byCategory: Map<string, CategoryMultiple>; global: number },
+  multiples: { byCategory: Map<string, CategoryMultiple>; global: number; globalChange: number },
 ): Derivation {
   const key = p.category ?? 'Uncategorised';
   const found = multiples.byCategory.get(key);
   const multiple = found?.multiple ?? multiples.global;
+  const tide = found?.changeMedian ?? multiples.globalChange;
   const growthPct = p.change_7d;
-  const growthFactor = growthPct === null ? 1 : 1 + 0.4 * (clamp(growthPct, -25, 100) / 100);
+  const relative = growthPct === null ? null : growthPct - tide;
+  const growthFactor = relative === null ? 1 : 1 + 0.5 * (clamp(relative, -25, 100) / 100);
   const age = ageDays(asOf, p.listed_at);
-  const ageFactor = age === null ? 1 : 1 + 0.15 * (Math.min(age, 1095) / 1095);
+  const ageFactor = age === null ? 1 : 1 + 0.2 * (Math.log(1 + Math.min(age, 1095) / 365) / Math.log(4));
   const breadthFactor = 1 + 0.03 * Math.min(Math.max(p.chains.length - 1, 0), 5);
   const implied = Math.max(1, Math.round(p.tvl_usd * multiple * growthFactor * ageFactor * breadthFactor));
   return {
@@ -210,7 +263,10 @@ export function deriveImplied(
     multiple,
     multipleN: found?.n ?? 0,
     multipleCategory: found ? key : 'all categories',
+    multipleZ: found?.credibility ?? 0,
     growthPct,
+    tidePct: tide,
+    relativeGrowthPct: relative,
     growthFactor,
     ageDays: age,
     ageFactor,
@@ -456,7 +512,7 @@ const GENERIC_ACTIONS: [string, string] = [
   'Come back and use a second feature of {name} on {chain} the following week, with a different amount around {capital}.',
 ];
 
-/** Five concrete steps for one protocol, each 20–600 characters. */
+/** Six concrete steps for one protocol, each 20–600 characters, each with what it costs and how long it takes. */
 export function farmSteps(p: SnapshotProtocol, age: number | null): string[] {
   const chain = p.chains[0] ?? 'Ethereum';
   const ctx: StepCtx = {
@@ -469,15 +525,21 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): string[] {
   };
   const core = CORE_ACTIONS[p.category ?? ''] ?? GENERIC_ACTIONS;
   const cadence = pick(p.slug, [
-    'Repeat the core action once a week for {weeks} weeks — about {weeks} sessions in all — so the activity reads as steady use, not a single visit.',
-    'Repeat the core action twice a week for {weeks} weeks, varying the amount a little each time, so the account shows a real habit.',
+    'Repeat the core action once a week for {weeks} weeks — about {weeks} sessions in all — so the activity reads as steady use, not a single visit. Each session takes about 10 minutes.',
+    'Repeat the core action twice a week for {weeks} weeks, varying the amount a little each time, so the account shows a real habit. Each session takes about 10 minutes.',
   ]);
+  const halfCapital = `$${Math.max(50, Math.round(ctx.capital / 2)).toLocaleString('en-US')}`;
+  const sixth =
+    ctx.chain2 !== null
+      ? `Bridge about ${halfCapital} from ${ctx.chain} to ${ctx.chain2} and use ${ctx.name} there once, so the record shows activity on two chains, not one; the bridge itself takes about 10 minutes plus the bridge fee.`
+      : `Check whether ${ctx.name} has a governance forum or an open vote and, if it does, read one proposal and vote with the position — about 10 minutes, and the kind of participation past airdrops have rewarded most.`;
   const steps = [
-    `Set up a wallet on ${ctx.chain} and fund it with about ${fill('{capital}', ctx)} plus enough for fees (${ctx.fee}); keep the seed phrase offline and never share it.`,
-    fill(core[0], ctx),
-    fill(core[1], ctx),
+    `Set up a wallet on ${ctx.chain} and fund it with about ${fill('{capital}', ctx)} plus enough for fees (${ctx.fee}); keep the seed phrase offline and never share it. Setting up takes about 15 minutes.`,
+    `${fill(core[0], ctx)} Allow about 10 minutes for this step.`,
+    `${fill(core[1], ctx)} Allow about 10 minutes for this step.`,
     fill(cadence, ctx),
-    `Keep a note of every transaction hash and date${age !== null && age > 365 ? ` — ${ctx.name} has run for over a year with no token recorded, so a long, quiet record matters more than one big deposit` : ''}; if ${ctx.name} later announces a token, check its official channels first and claim only through the app itself, never through links in messages.`,
+    sixth,
+    `Keep a note of every transaction hash and date${age !== null && age > 365 ? ` — ${ctx.name} has run for over a year with no token recorded, so a long, quiet record matters more than one big deposit` : ''}; if ${ctx.name} later announces a token, check its official channels first and claim only through the app itself, never through links in messages. The notes take about 5 minutes a week.`,
   ];
   for (const s of steps) {
     if (s.trim().length < 20 || s.trim().length > 600) throw new SnapshotError(`farm step out of bounds for ${p.slug}: ${s.length} chars`);
@@ -529,7 +591,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       source: snapshot.source,
       floor_usd: snapshot.floor_usd,
       model: MODEL_VERSION,
-      formula: 'implied = TVL x category multiple x growth factor x age factor x breadth factor',
+      formula: 'implied = TVL x credibility-weighted category multiple x relative-growth factor x log-age factor x breadth factor',
       protocols: snapshot.protocols.length,
       pre_token: preToken,
       watchlist: snapshot.watchlist.length,

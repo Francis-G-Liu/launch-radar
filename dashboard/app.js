@@ -55,7 +55,7 @@
 
   // Multiples and live comparables.
   $('multiples').querySelector('tbody').innerHTML = DATA.multiples.map(function (m) {
-    return '<tr><td>' + esc(m.category) + '</td><td class="num">' + m.multiple.toFixed(2) + '×</td><td class="num">' + m.n + '</td></tr>';
+    return '<tr><td>' + esc(m.category) + '</td><td class="num">' + m.multiple.toFixed(2) + '×</td><td class="num">' + m.n + '</td><td class="num">' + Math.round(m.credibility * 100) + '%</td></tr>';
   }).join('');
   $('live').querySelector('tbody').innerHTML = DATA.live.map(function (p) {
     return '<tr><td>' + esc(p.name) + '</td><td>' + esc(p.category || '—') + '</td><td class="num">' + money(p.tvl_usd) +
@@ -113,13 +113,14 @@
       '<div class="figs">' +
       '<div class="fig"><b>' + moneyFull(r.implied_value_usd) + '</b><span>implied value</span></div>' +
       '<div class="fig"><b>' + moneyFull(r.tvl_usd) + '</b><span>TVL</span></div>' +
-      '<div class="fig"><b>' + (r.change_7d === null ? '—' : (r.change_7d >= 0 ? '+' : '') + r.change_7d.toFixed(1) + '%') + '</b><span>TVL change, 7 days</span></div>' +
+      '<div class="fig"><b>' + (r.change_7d === null ? '—' : (r.change_7d >= 0 ? '+' : '') + r.change_7d.toFixed(1) + '%') + '</b><span>TVL change, 7 days (category ' + (d.tidePct >= 0 ? '+' : '') + d.tidePct.toFixed(1) + '%)</span></div>' +
       '<div class="fig"><b>' + ageText(r.age_days) + '</b><span>tracked, no token recorded</span></div>' +
       '</div>' +
       '<h3>How the implied value was worked out</h3>' +
       '<p class="deriv">' + moneyFull(d.tvl) + ' TVL × ' + d.multiple.toFixed(2) + '× ' + esc(d.multipleCategory) +
-      ' multiple' + (d.multipleN ? ' (' + d.multipleN + ' comparables)' : ' (global median)') +
-      ' × ' + d.growthFactor.toFixed(2) + ' growth × ' + d.ageFactor.toFixed(2) + ' age × ' + d.breadthFactor.toFixed(2) +
+      ' multiple' + (d.multipleN ? ' (' + d.multipleN + (d.multipleN === 1 ? ' comparable' : ' comparables') + ', credibility ' + Math.round(d.multipleZ * 100) + '%)' : ' (global median)') +
+      ' × ' + d.growthFactor.toFixed(2) + ' growth' + (d.relativeGrowthPct === null ? '' : ' (' + (d.relativeGrowthPct >= 0 ? '+' : '') + d.relativeGrowthPct.toFixed(1) + 'pts vs the category tide ' + (d.tidePct >= 0 ? '+' : '') + d.tidePct.toFixed(1) + '%)') +
+      ' × ' + d.ageFactor.toFixed(2) + ' age × ' + d.breadthFactor.toFixed(2) +
       ' breadth = <strong>' + moneyFull(d.implied) + '</strong></p>' +
       '<h3>Farm plan — what to do about it</h3>' +
       '<ol>' + r.farm_steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>' +

@@ -48,15 +48,15 @@
     <h2>How the implied value is worked out</h2>
     <p><strong>Implied value = TVL × category multiple × growth factor × age factor × breadth factor.</strong></p>
     <ul>
-      <li><strong>Category multiple.</strong> For each category, the median market-cap / TVL ratio of the protocols in the snapshot whose token already trades (at least three of them, otherwise the global median, <span id="global-mult">…</span>). Multiples are clamped to 0.05–1.50 so one outlier cannot set the price.</li>
-      <li><strong>Growth factor.</strong> 1 + 0.4 × the 7-day TVL change, the change clamped to −25%…+100%. A protocol up 50% in a week counts 1.20×; one down 25% counts 0.90×; no 7-day figure counts 1.</li>
-      <li><strong>Age factor.</strong> 1 + 0.15 × the days tracked, capped at three years (up to 1.15×). A protocol that has run for years with no token recorded has survived longer; a new one counts 1.</li>
+      <li><strong>Category multiple.</strong> For each category, the median market-cap / TVL ratio of the protocols in the snapshot whose token already trades — blended toward the global median (<span id="global-mult">…</span>) by credibility n / (n + 5), so one comparable moves the price a sixth of the way and fifteen move it three quarters. Twenty-one of the snapshot's categories have fewer than three comparables; a hard cutoff would throw their own price away, the blend keeps what little they say. Multiples are clamped to 0.05–1.50 so one outlier cannot set the price.</li>
+      <li><strong>Growth factor.</strong> 1 + 0.5 × how far the protocol's 7-day TVL change sits from its category's median change, the gap clamped to −25…+100 points. What matters is beating the category's own tide, not the week's direction: in a week the whole category fell 8%, a protocol flat counts 1.04×; one up 50% against a flat category counts 1.25×. No 7-day figure counts 1.</li>
+      <li><strong>Age factor.</strong> 1 + 0.20 × ln(1 + days tracked / 365) / ln(4), capped at three years (up to 1.20×). Each extra year with no token recorded matters, but less than the last; a new protocol counts 1.</li>
       <li><strong>Breadth factor.</strong> 1 + 0.03 per extra chain, up to 1.15× for six or more chains.</li>
     </ul>
     <p>The board holds the snapshot's whole watchlist — 40 protocols at or above $50M of TVL that record no token — plus the highest-TVL pre-token protocols below the floor that pass the same exclusion rule (no exchange, bridge, liquid-staking or restaking product; no versioned name; no wrapped or staked wording). Protocols whose token already trades never enter the board; they appear below only as the comparables the multiples come from.</p>
     <h3>Category multiples used</h3>
     <div class="table-wrap"><table id="multiples">
-      <thead><tr><th>Category</th><th class="num">Multiple</th><th class="num">Comparables</th></tr></thead>
+      <thead><tr><th>Category</th><th class="num">Multiple</th><th class="num">Comparables</th><th class="num">Weight</th></tr></thead>
       <tbody></tbody>
     </table></div>
     <h3>Limits</h3>

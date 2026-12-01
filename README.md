@@ -10,15 +10,27 @@ a concrete plan for farming it.
 
 ## The model
 
-Implied value = TVL × category multiple × growth factor × age factor ×
-breadth factor.
+Implied value = TVL × credibility-weighted category multiple ×
+relative-growth factor × log-age factor × breadth factor.
 
 - **Category multiple**: the median market-cap / TVL ratio of the tokenised
-  protocols in the same category (at least three, otherwise the global
-  median), clamped to 0.05–1.50.
-- **Growth factor**: 1 + 0.4 × the 7-day TVL change, clamped to −25%…+100%.
-- **Age factor**: up to 1.15× for three years tracked with no token recorded.
+  protocols in the same category, blended toward the global median (0.20×)
+  by credibility n / (n + 5) — one comparable moves the price a sixth of
+  the way, fifteen move it three quarters. Twenty-one of the snapshot's
+  categories have fewer than three comparables; the blend keeps what little
+  they say instead of throwing it away. Clamped to 0.05–1.50.
+- **Growth factor**: 1 + 0.5 × the protocol's 7-day TVL change minus its
+  category's median change, the gap clamped to −25…+100 points. Beating the
+  category's own tide is what counts, not the week's direction.
+- **Age factor**: 1 + 0.20 × ln(1 + days / 365) / ln(4), capped at three
+  years (up to 1.20×). Each extra year with no token recorded matters, but
+  less than the last.
 - **Breadth factor**: up to 1.15× for six or more chains.
+
+Each farm plan has six steps, each with what it costs and how long it takes:
+wallet setup, two category-specific actions, a weekly cadence, a second-chain
+step (or a governance step where the protocol runs on one chain), and
+record-keeping.
 
 The board holds the snapshot's whole 40-protocol watchlist plus the
 highest-TVL pre-token protocols below the $50M floor that pass the same
