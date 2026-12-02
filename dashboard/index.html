@@ -3,83 +3,139 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Launch Radar — pre-token protocols ranked by implied value</title>
+<title>Launch Radar v4 — pre-token protocols ranked by fitted implied value</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header class="top">
-  <div class="wrap">
-    <p class="kicker">Token launch radar</p>
-    <h1>Launch Radar</h1>
-    <p class="lede">Which protocol without a token yet would its token be worth the most — and what do you do about it? Every row below is a protocol that <strong>records no token</strong> in the snapshot, ranked by an implied value worked out from its own figures. Nothing here predicts whether or when any protocol issues a token.</p>
-    <p class="meta" id="meta">Loading the snapshot…</p>
+<header class="topbar">
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="2" opacity=".35"/><circle cx="20" cy="20" r="10" fill="none" stroke="currentColor" stroke-width="2" opacity=".6"/><circle cx="20" cy="20" r="2.6" fill="currentColor"/><path d="M20 20 L31 9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="29" cy="13" r="2.2" fill="#f5b544"/></svg>
+    <div>
+      <h1>Launch Radar <span class="ver">v4</span></h1>
+      <p class="tag">Pre-token protocols ranked by a fitted implied value — every term fitted on traded tokens, every term tested leave-one-out.</p>
+    </div>
+  </div>
+  <div class="topmeta">
+    <p id="snapline">Loading snapshot…</p>
+    <nav class="tabs" aria-label="Views">
+      <button id="tab-board" class="tab active" type="button">Board</button>
+      <button id="tab-analysis" class="tab" type="button">Analysis</button>
+      <button id="tab-method" class="tab" type="button">Method &amp; backtest</button>
+    </nav>
   </div>
 </header>
-<main class="wrap">
-  <section class="stats" id="stats" aria-label="Snapshot summary"></section>
 
-  <section class="controls" aria-label="Board controls">
-    <label>Search <input id="q" type="search" placeholder="Protocol name…" autocomplete="off"></label>
-    <label>Category <select id="cat"><option value="">All categories</option></select></label>
-    <label>Chain <select id="chain"><option value="">All chains</option></select></label>
-    <label>Sort <select id="sort">
-      <option value="rank">Rank (implied value)</option>
-      <option value="tvl">TVL, high to low</option>
-      <option value="growth">7-day change, high to low</option>
-      <option value="age">Longest tracked first</option>
-    </select></label>
-    <label class="check"><input id="watch" type="checkbox"> Watchlist only</label>
+<section class="kpis" id="kpis" aria-label="Radar summary"></section>
+
+<main>
+  <!-- ============================ BOARD ============================ -->
+  <section id="view-board" class="view">
+    <div class="board-grid">
+      <div class="board-main">
+        <div class="filters" aria-label="Board filters">
+          <label class="f-search">Search<input id="f-q" type="search" placeholder="Name or slug…" autocomplete="off"></label>
+          <label>Family<select id="f-family"><option value="">All families</option></select></label>
+          <label>Category<select id="f-cat"><option value="">All categories</option></select></label>
+          <label>Chain<select id="f-chain"><option value="">All chains</option></select></label>
+          <label>Sort<select id="f-sort">
+            <option value="rank">Rank — implied value</option>
+            <option value="tvl">TVL, high to low</option>
+            <option value="growth">Beats its tide most</option>
+            <option value="age">Longest without a token</option>
+            <option value="readiness">Farm readiness</option>
+            <option value="multiple">Implied × TVL</option>
+          </select></label>
+          <div class="toggles">
+            <label class="check"><input id="f-watch" type="checkbox"> Watchlist</label>
+            <label class="check"><input id="f-early" type="checkbox"> Early &lt; $50M</label>
+            <label class="check"><input id="f-hot" type="checkbox"> Beats tide</label>
+          </div>
+        </div>
+        <p class="countline" id="countline"></p>
+        <div class="table-wrap">
+          <table class="board">
+            <colgroup><col style="width:30px"><col style="width:190px"><col style="width:140px"><col style="width:110px"><col style="width:78px"><col style="width:92px"><col style="width:60px"><col style="width:142px"><col style="width:80px"></colgroup>
+            <thead><tr>
+              <th class="num">#</th><th>Protocol</th><th>Category · Family</th><th>Chains</th>
+              <th class="num">TVL</th><th class="num">7d vs tide</th><th class="num">Age</th>
+              <th class="num">Implied · ×TVL</th><th class="num">Ready</th>
+            </tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <p class="hint">Click a row for its derivation, market peers and farm plan. Implied value is this entry's claim for what a token would be worth if the record stayed as it is — it predicts no launch.</p>
+      </div>
+      <aside class="rail">
+        <div class="card">
+          <h3>Implied-value distribution</h3>
+          <div id="rail-hist"></div>
+          <p class="note" id="rail-hist-note"></p>
+        </div>
+        <div class="card">
+          <h3>Family heat — median implied</h3>
+          <div id="rail-families"></div>
+        </div>
+        <div class="card">
+          <h3>Early finds — below the $50M floor</h3>
+          <div id="rail-early"></div>
+        </div>
+        <div class="card">
+          <h3>Tide watch — beating category tide</h3>
+          <div id="rail-tide"></div>
+        </div>
+      </aside>
+    </div>
   </section>
 
-  <p class="count" id="count"></p>
-  <div class="table-wrap">
-    <table id="board">
-      <thead><tr>
-        <th class="num">#</th><th>Protocol</th><th>Category</th><th>Chains</th>
-        <th class="num">TVL</th><th class="num">7-day</th><th class="num">Implied value</th><th class="num">Tracked</th>
-      </tr></thead>
-      <tbody id="rows"></tbody>
-    </table>
-  </div>
-
-  <section id="detail" class="detail" hidden></section>
-
-  <section class="method" id="method">
-    <h2>How the implied value is worked out</h2>
-    <p><strong>Implied value = TVL × category multiple × growth factor × age factor × breadth factor.</strong></p>
-    <ul>
-      <li><strong>Category multiple.</strong> For each category, the median market-cap / TVL ratio of the protocols in the snapshot whose token already trades — blended toward the global median (<span id="global-mult">…</span>) by credibility n / (n + 5), so one comparable moves the price a sixth of the way and fifteen move it three quarters. Twenty-one of the snapshot's categories have fewer than three comparables; a hard cutoff would throw their own price away, the blend keeps what little they say. Multiples are clamped to 0.05–1.50 so one outlier cannot set the price.</li>
-      <li><strong>Growth factor.</strong> 1 + 0.5 × how far the protocol's 7-day TVL change sits from its category's median change, the gap clamped to −25…+100 points. What matters is beating the category's own tide, not the week's direction: in a week the whole category fell 8%, a protocol flat counts 1.04×; one up 50% against a flat category counts 1.25×. No 7-day figure counts 1.</li>
-      <li><strong>Age factor.</strong> 1 + 0.20 × ln(1 + days tracked / 365) / ln(4), capped at three years (up to 1.20×). Each extra year with no token recorded matters, but less than the last; a new protocol counts 1.</li>
-      <li><strong>Breadth factor.</strong> 1 + 0.03 per extra chain, up to 1.15× for six or more chains.</li>
-    </ul>
-    <p>The board holds the snapshot's whole watchlist — 40 protocols at or above $50M of TVL that record no token — plus the highest-TVL pre-token protocols below the floor that pass the same exclusion rule (no exchange, bridge, liquid-staking or restaking product; no versioned name; no wrapped or staked wording). Protocols whose token already trades never enter the board; they appear below only as the comparables the multiples come from.</p>
-    <h3>Category multiples used</h3>
-    <div class="table-wrap"><table id="multiples">
-      <thead><tr><th>Category</th><th class="num">Multiple</th><th class="num">Comparables</th><th class="num">Weight</th></tr></thead>
-      <tbody></tbody>
-    </table></div>
-    <h3>Limits</h3>
-    <ul>
-      <li>The snapshot is one DefiLlama fetch (14 November 2026). TVL moves; this board does not.</li>
-      <li>“Records no token” means DefiLlama's record carries no token — it is not proof a protocol has none.</li>
-      <li>Market-cap / TVL is a rough yardstick, not a price: a token's value also depends on supply, unlocks and demand, none of which the snapshot carries.</li>
-      <li>Farm steps are a starting plan, not financial advice. Never deposit money you cannot afford to lose, and never follow a token claim link from a direct message.</li>
-    </ul>
+  <!-- ============================ DETAIL ============================ -->
+  <section id="view-detail" class="view" hidden>
+    <button id="detail-back" class="back" type="button">← Back to board</button>
+    <div id="detail-body"></div>
   </section>
 
-  <section class="live">
-    <h2>Live comparables — tokens that already trade</h2>
-    <p>These protocols set the multiples above. Their market caps are the snapshot's own figures; they are shown for comparison, not ranked.</p>
-    <div class="table-wrap"><table id="live">
-      <thead><tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">Mcap / TVL</th></tr></thead>
-      <tbody></tbody>
-    </table></div>
+  <!-- ============================ ANALYSIS ============================ -->
+  <section id="view-analysis" class="view" hidden>
+    <div class="analysis-grid">
+      <div class="card wide">
+        <h3>Size vs value — board (teal) against traded comparables (amber)</h3>
+        <div id="an-scatter"></div>
+        <p class="note">Log–log. Amber dots are actual market caps of tokenised protocols; teal dots are this board's implied values. The fitted size slope is well under 1, so large TVL is priced at a lower multiple — the pattern the traded market itself shows.</p>
+      </div>
+      <div class="card">
+        <h3>Fitted family factors</h3>
+        <div id="an-families"></div>
+        <p class="note">Multiplicative price of a family after size, growth and age — pooled estimates, shrunk toward 1 where comparables are thin.</p>
+      </div>
+      <div class="card">
+        <h3>Category tides — median 7-day TVL change</h3>
+        <div id="an-tides"></div>
+        <p class="note">Growth is judged against this tide, not against zero: beating a falling category counts, riding a rising one does not.</p>
+      </div>
+      <div class="card wide">
+        <h3>Separation — ranked, already trading, set aside</h3>
+        <div id="an-separation"></div>
+      </div>
+      <div class="card wide">
+        <h3>Category price table</h3>
+        <div class="table-wrap"><table class="mini" id="an-categories">
+          <thead><tr><th>Category</th><th>Family</th><th class="num">Deviation ×</th><th class="num">Comparables</th><th class="num">Tide</th><th class="num">Board rows</th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================ METHOD ============================ -->
+  <section id="view-method" class="view" hidden>
+    <div id="method-body"></div>
   </section>
 </main>
-<footer class="wrap">
-  <p>Launch Radar is an entry's own claim about what a token would be worth if each protocol's record stayed as it is. It predicts nothing. Data: DefiLlama snapshot of 14 November 2026.</p>
+
+<footer>
+  <p>Launch Radar v4 is one entry's claim, built only from the sealed snapshot. “Records no token” means the snapshot's DefiLlama record carries no token — not proof that none exists. Farm plans are starting points, not financial advice; never deposit funds you cannot afford to lose, and never follow a token-claim link from a message.</p>
+  <p id="footline"></p>
 </footer>
+
 <script src="../data.js"></script>
 <script src="app.js"></script>
 </body>
