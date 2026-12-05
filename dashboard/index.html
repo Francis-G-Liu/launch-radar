@@ -3,33 +3,31 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Launch Radar v4 — pre-token protocols ranked by fitted implied value</title>
+<title>Launch Radar v5 — pre-token protocols ranked by a median-fitted implied value</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <header class="topbar">
   <div class="brand">
-    <svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="2" opacity=".35"/><circle cx="20" cy="20" r="10" fill="none" stroke="currentColor" stroke-width="2" opacity=".6"/><circle cx="20" cy="20" r="2.6" fill="currentColor"/><path d="M20 20 L31 9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="29" cy="13" r="2.2" fill="#f5b544"/></svg>
+    <svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="2" opacity=".3"/><circle cx="20" cy="20" r="11" fill="none" stroke="currentColor" stroke-width="2" opacity=".55"/><circle cx="20" cy="20" r="5" fill="none" stroke="currentColor" stroke-width="2" opacity=".8"/><circle cx="20" cy="20" r="1.8" fill="currentColor"/><path d="M20 20 L32 8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="29.5" cy="12.5" r="2.4" fill="#f5b544"/><circle cx="13" cy="27" r="1.8" fill="#2dd4bf"/></svg>
     <div>
-      <h1>Launch Radar <span class="ver">v4</span></h1>
-      <p class="tag">Pre-token protocols ranked by a fitted implied value — every term fitted on traded tokens, every term tested leave-one-out.</p>
+      <h1>Launch Radar <span class="ver">v5</span></h1>
+      <p class="tag">Pre-token protocols ranked by implied value — a <strong>median</strong> fit on traded tokens, with local bands and a costed farm plan per row.</p>
     </div>
   </div>
   <div class="topmeta">
     <p id="snapline">Loading snapshot…</p>
     <nav class="tabs" aria-label="Views">
-      <button id="tab-board" class="tab active" type="button">Board</button>
-      <button id="tab-analysis" class="tab" type="button">Analysis</button>
-      <button id="tab-method" class="tab" type="button">Method &amp; backtest</button>
+      <button id="tab-board" class="tab active" data-view="board" type="button">Board</button>
+      <button id="tab-analysis" class="tab" data-view="analysis" type="button">Analysis</button>
+      <button id="tab-method" class="tab" data-view="method" type="button">Method &amp; backtest</button>
     </nav>
   </div>
 </header>
-
 <section class="kpis" id="kpis" aria-label="Radar summary"></section>
-
 <main>
-  <!-- ============================ BOARD ============================ -->
   <section id="view-board" class="view">
+    <div class="picks" id="picks" aria-label="Start here"></div>
     <div class="board-grid">
       <div class="board-main">
         <div class="filters" aria-label="Board filters">
@@ -39,31 +37,36 @@
           <label>Chain<select id="f-chain"><option value="">All chains</option></select></label>
           <label>Sort<select id="f-sort">
             <option value="rank">Rank — implied value</option>
+            <option value="readiness">Farm readiness</option>
             <option value="tvl">TVL, high to low</option>
             <option value="growth">Beats its tide most</option>
             <option value="age">Longest without a token</option>
-            <option value="readiness">Farm readiness</option>
             <option value="multiple">Implied × TVL</option>
+            <option value="valuePerWeek">Implied per farm week</option>
           </select></label>
-          <div class="toggles">
-            <label class="check"><input id="f-watch" type="checkbox"> Watchlist</label>
-            <label class="check"><input id="f-early" type="checkbox"> Early &lt; $50M</label>
-            <label class="check"><input id="f-hot" type="checkbox"> Beats tide</label>
+          <div class="chips" id="f-chips" role="group" aria-label="Segments">
+            <button type="button" class="chip-btn active" data-seg="">All ranked</button>
+            <button type="button" class="chip-btn" data-seg="watch">Watchlist</button>
+            <button type="button" class="chip-btn" data-seg="early">Early finds &lt; $50M</button>
+            <button type="button" class="chip-btn" data-seg="hot">Beating tide</button>
+            <button type="button" class="chip-btn" data-seg="old">Running 2y+ tokenless</button>
+            <button type="button" class="chip-btn" data-seg="solid">Evidence A/B</button>
           </div>
         </div>
         <p class="countline" id="countline"></p>
         <div class="table-wrap">
           <table class="board">
-            <colgroup><col style="width:30px"><col style="width:190px"><col style="width:140px"><col style="width:110px"><col style="width:78px"><col style="width:92px"><col style="width:60px"><col style="width:142px"><col style="width:80px"></colgroup>
+            <colgroup><col style="width:24px"><col style="width:30px"><col style="width:166px"><col style="width:116px"><col style="width:82px"><col style="width:70px"><col style="width:86px"><col style="width:56px"><col style="width:136px"><col style="width:70px"></colgroup>
             <thead><tr>
-              <th class="num">#</th><th>Protocol</th><th>Category · Family</th><th>Chains</th>
+              <th class="num">#</th><th title="Compare">⇄</th><th>Protocol</th><th>Category · Family</th><th>Chains</th>
               <th class="num">TVL</th><th class="num">7d vs tide</th><th class="num">Age</th>
-              <th class="num">Implied · ×TVL</th><th class="num">Ready</th>
+              <th class="num">Implied · band</th><th class="num">Ready</th>
             </tr></thead>
             <tbody id="rows"></tbody>
           </table>
         </div>
-        <p class="hint">Click a row for its derivation, market peers and farm plan. Implied value is this entry's claim for what a token would be worth if the record stayed as it is — it predicts no launch.</p>
+        <div id="compare" hidden></div>
+        <p class="hint">Click a row for derivation, peers, farm plan. Tick ⇄ (≤3) to compare. Implied value assumes today's record — no launch predicted. Bands are family-local.</p>
       </div>
       <aside class="rail">
         <div class="card">
@@ -83,59 +86,60 @@
           <h3>Tide watch — beating category tide</h3>
           <div id="rail-tide"></div>
         </div>
+        <div class="card">
+          <h3>Reading the band</h3>
+          <p class="note" id="rail-band-note"></p>
+        </div>
       </aside>
     </div>
   </section>
-
-  <!-- ============================ DETAIL ============================ -->
   <section id="view-detail" class="view" hidden>
     <button id="detail-back" class="back" type="button">← Back to board</button>
     <div id="detail-body"></div>
   </section>
-
-  <!-- ============================ ANALYSIS ============================ -->
   <section id="view-analysis" class="view" hidden>
     <div class="analysis-grid">
       <div class="card wide">
-        <h3>Size vs value — board (teal) against traded comparables (amber)</h3>
+        <h3>Size vs value</h3>
         <div id="an-scatter"></div>
-        <p class="note">Log–log. Amber dots are actual market caps of tokenised protocols; teal dots are this board's implied values. The fitted size slope is well under 1, so large TVL is priced at a lower multiple — the pattern the traded market itself shows.</p>
+        <p class="note">Log–log: amber = actual caps, teal = implied. Size curve bends: elasticity ~0.35 at $10M → ~0.54 at $1B.</p>
+      </div>
+      <div class="card wide">
+        <h3>Calibration — LOO vs actual</h3>
+        <div id="an-calib"></div>
+        <p class="note">Each dot priced blind; spread = error behind the bands. Board-relevant ringed.</p>
       </div>
       <div class="card">
         <h3>Fitted family factors</h3>
         <div id="an-families"></div>
-        <p class="note">Multiplicative price of a family after size, growth and age — pooled estimates, shrunk toward 1 where comparables are thin.</p>
+        <p class="note">Family price after size, growth, age, rank — pooled, shrunk toward 1 where thin.</p>
       </div>
       <div class="card">
-        <h3>Category tides — median 7-day TVL change</h3>
+        <h3>Category tides</h3>
         <div id="an-tides"></div>
-        <p class="note">Growth is judged against this tide, not against zero: beating a falling category counts, riding a rising one does not.</p>
+        <p class="note">Growth judged against the tide, not zero; rising tide = premium.</p>
       </div>
       <div class="card wide">
-        <h3>Separation — ranked, already trading, set aside</h3>
+        <h3>Separation</h3>
         <div id="an-separation"></div>
       </div>
       <div class="card wide">
         <h3>Category price table</h3>
         <div class="table-wrap"><table class="mini" id="an-categories">
           <thead><tr><th>Category</th><th>Family</th><th class="num">Deviation ×</th><th class="num">Comparables</th><th class="num">Tide</th><th class="num">Board rows</th></tr></thead>
-          <tbody></tbody>
+          <tbody id="an-cat-body"></tbody>
         </table></div>
       </div>
     </div>
   </section>
-
-  <!-- ============================ METHOD ============================ -->
   <section id="view-method" class="view" hidden>
     <div id="method-body"></div>
   </section>
 </main>
-
 <footer>
-  <p>Launch Radar v4 is one entry's claim, built only from the sealed snapshot. “Records no token” means the snapshot's DefiLlama record carries no token — not proof that none exists. Farm plans are starting points, not financial advice; never deposit funds you cannot afford to lose, and never follow a token-claim link from a message.</p>
+  <p>Launch Radar v5: one entry's claim on the sealed snapshot. “Records no token” describes DefiLlama's record, not proof none exists. Farm plans are not financial advice; never deposit funds you cannot afford to lose or follow a token-claim link from a message.</p>
   <p id="footline"></p>
 </footer>
-
 <script src="../data.js"></script>
 <script src="app.js"></script>
 </body>
