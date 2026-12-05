@@ -29,16 +29,9 @@
   <div class="answer" aria-label="Farm these first">
     <div class="answer-head">
       <h2>Farm these first</h2>
-      <p>Value × readiness. Click any card or row for peer value, scenarios, kill switches and the dated checklist.</p>
+      <p>Highest implied value weighted by farm readiness. Click a card for its costed plan.</p>
     </div>
     <div class="answer-cards" id="farmfirst"></div>
-  </div>
-  <div class="answer start" aria-label="Start here top ten">
-    <div class="answer-head">
-      <h2>Start here — Top 10 by implied value</h2>
-      <p>One hard-evidence line each: TVL, category rank, growth vs tide, peer value, evidence grade, Bear/Bull ranks.</p>
-    </div>
-    <div class="start-grid" id="starthere"></div>
   </div>
   <p class="kpis" id="kpis" aria-label="Radar summary"></p>
   <div class="board-grid">
@@ -57,9 +50,7 @@
           <option value="age">Longest without a token</option>
           <option value="multiple">Implied × TVL</option>
           <option value="valuePerWeek">Implied per farm week</option>
-          <option value="discount">Cheapest vs peer value</option>
-          <option value="bull">Bull-case rank</option>
-          <option value="resilient">Bear-case rank (resilient first)</option>
+          <option value="bearRank">Bear-case rank</option>
         </select></label>
         <div class="chips" id="f-chips" role="group" aria-label="Segments">
           <button type="button" class="chip-btn active" data-seg="">All ranked</button>
@@ -69,13 +60,13 @@
           <button type="button" class="chip-btn" data-seg="hot">Beating tide</button>
           <button type="button" class="chip-btn" data-seg="old">Running 2y+ tokenless</button>
           <button type="button" class="chip-btn" data-seg="solid">Evidence A/B</button>
-          <button type="button" class="chip-btn" data-seg="resilient">Resilient (Bear ≤ 60)</button>
+          <button type="button" class="chip-btn" data-seg="robust">Holds top 50 (bear case)</button>
         </div>
       </div>
       <p class="countline" id="countline"></p>
       <div class="table-wrap">
         <table class="board">
-          <colgroup><col style="width:28px"><col><col style="width:140px"><col style="width:112px"><col style="width:66px"><col style="width:88px"><col style="width:60px"><col style="width:62px"><col style="width:28px"></colgroup>
+          <colgroup><col style="width:26px"><col><col style="width:142px"><col style="width:96px"><col style="width:72px"><col style="width:92px"><col style="width:66px"><col style="width:64px"><col style="width:26px"></colgroup>
           <thead><tr>
             <th class="num">#</th><th>Protocol — why this rank</th><th class="num">Implied value</th>
             <th class="num">× TVL vs peers</th><th class="num">TVL</th><th class="num">7d vs tide</th>
@@ -85,7 +76,7 @@
         </table>
       </div>
       <div id="compare" hidden></div>
-      <p class="hint">Click a row for derivation, peer value, Bear/Base/Bull ranks, kill switches and the dated farm checklist. Tick ⇄ (max 3) to compare. Bear = 50% band low, Bull = 50% band high, each re-ranking the whole board — uncertainty, not a forecast. No launch is predicted.</p>
+      <p class="hint">Click a row for the full derivation, traded peers and farm plan. Tick ⇄ (max 3) to compare. Implied value assumes today's record holds — no launch is predicted. Bands are local to each family.</p>
     </div>
     <aside class="rail">
       <div class="card">
@@ -96,10 +87,11 @@
       <div class="card">
         <h3>How the ranking works</h3>
         <ul class="how">
-          <li><strong>Size curve:</strong> value grows with TVL, faster at the top (0.35 at $10M → 0.54 at $1B).</li>
+          <li><strong>Size curve:</strong> value grows with TVL, faster at the top (elasticity 0.35 at $10M → 0.54 at $1B).</li>
           <li><strong>Growth vs tide:</strong> beating your category is discounted until it seasons; a rising tide earns a premium.</li>
-          <li><strong>Peer value:</strong> TVL × traded-peer median multiple. Deviation shows discount/premium in dollars.</li>
-          <li><strong>Scenarios:</strong> Bear/Bull re-rank at band low/high. <strong>Age</strong> drives readiness, not value.</li>
+          <li><strong>Family price:</strong> each family trades at its own multiple, pooled from traded peers.</li>
+          <li><strong>Age:</strong> barely moves value; it drives farm readiness and plan length.</li>
+          <li><strong>Check it:</strong> every detail view re-prices its row at the traded-peer median, re-ranks it under stated scenarios, and names the exact levels that would change the call.</li>
         </ul>
         <p class="note" id="rail-separation"></p>
       </div>

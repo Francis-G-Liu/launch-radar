@@ -1,8 +1,10 @@
-// Launch Radar v8 dashboard. Reads window.RADAR (data.js from the
-// sealed snapshot): ranked board with Start-here evidence, peer
-// values and Bear/Bull ranks; per-protocol detail (derivation,
-// peers, scenarios, kill switches, dated checklist); analysis +
-// method evidence. No network. Deep links: ?detail=, ?seg=, ?sort=.
+// Launch Radar v6 dashboard.
+// Reads window.RADAR (data.js, written by main.ts from the sealed
+// snapshot) and renders three views: the ranked board, a per-protocol
+// detail (derivation, traded peers, costed farm plan), and the
+// analysis + method evidence. No network, no dependencies.
+// Screenshot states are deep-linkable: ?detail=<slug>, ?seg=watch,
+// ?sort=rank, ?view=analysis|method.
 'use strict';
 
 const R = window.RADAR;
@@ -34,14 +36,6 @@ function ageText(days) {
   return `${days}d`;
 }
 const gradeBadge = (g) => `<span class="badge grade-${g.toLowerCase()}">${g}</span>`;
-const pctSigned = (n) => `${n > 0 ? '+' : ''}${n}%`;
-function peerText(r) {
-  if (r.peer_median_value === null) return 'no peer value';
-  return `peer value ${money(r.peer_median_value)} (${pctSigned(r.peer_deviation_pct)})`;
-}
-function scenText(r) {
-  return `Bear #${r.scen_bear_rank} · Bull #${r.scen_bull_rank}`;
-}
 
 // ---------- state ----------
 const state = { view: 'board', seg: '', sort: 'rank', q: '', family: '', cat: '', chain: '', detail: null, compare: new Set() };
@@ -85,20 +79,7 @@ function renderFarmFirst() {
         <div class="pick-rank">FARM FIRST #${i + 1} · BOARD #${f.rank}</div>
         <div class="pick-name">${esc(f.name)}</div>
         <div class="pick-value">${money(r.implied_value_usd)} implied</div>
-        <div class="pick-sub">ready ${r.readiness}/100 · ${r.farm_totals.weeks}-wk · ${moneyFull(r.farm_totals.capital)}<br>${esc(peerText(r))} · ${esc(scenText(r))}</div>
-      </button>`;
-    })
-    .join('');
-}
-
-function renderStartHere() {
-  $('starthere').innerHTML = R.headline.start_here
-    .map((s) => {
-      const r = bySlug.get(s.slug);
-      return `<button type="button" class="start-row" data-slug="${esc(s.slug)}">
-        <span class="start-rank">#${s.rank}</span>
-        <span class="start-main"><b>${esc(s.name)}</b> <span class="start-val">${money(s.implied)}</span><span class="start-ev">${esc(s.evidence)}</span></span>
-        <span class="start-scen">Bear #${r.scen_bear_rank}<br>Bull #${r.scen_bull_rank}</span>
+        <div class="pick-sub">ready ${r.readiness}/100 · ${r.farm_totals.weeks}-wk plan · ${moneyFull(r.farm_totals.capital)}</div>
       </button>`;
     })
     .join('');
@@ -128,7 +109,7 @@ function segmentPredicate(r, seg) {
     case 'hot': return r.derivation.relGrowth !== null && r.derivation.relGrowth > 0;
     case 'old': return r.age_days !== null && r.age_days >= 730;
     case 'solid': return r.band.grade === 'A' || r.band.grade === 'B';
-    case 'resilient': return r.scen_bear_rank <= 60;
+    case 'robust': return (r.bear_rank ?? r.rank) <= 50;
     default: return true;
   }
 }
@@ -136,13 +117,14 @@ function segmentPredicate(r, seg) {
 const SEG_LABEL = {
   '': 'all ranked', watch: 'watchlist only', early: 'early finds below the $50M floor',
   cheap: 'priced below traded peers', hot: 'beating category tide',
-  old: 'running 2y+ without a token', solid: 'evidence grade A/B', resilient: 'resilient in the Bear case (Bear rank ≤ 60)',
+  old: 'running 2y+ without a token', solid: 'evidence grade A/B',
+  robust: 'holds top 50 in the bear case',
 };
 const SORT_LABEL = {
   rank: 'ranked by implied value', farmfirst: 'sorted by farm-first score (value × readiness)',
   readiness: 'sorted by farm readiness', tvl: 'sorted by TVL', growth: 'sorted by growth vs tide',
   age: 'sorted by tokenless age', multiple: 'sorted by implied × TVL', valuePerWeek: 'sorted by implied per farm week',
-  discount: 'sorted cheapest vs peer value first', bull: 'sorted by Bull-case rank', resilient: 'sorted by Bear-case rank',
+  bearRank: 'sorted by bear-case rank (50% band low)',
 };
 
 function sortRows(list) {
@@ -150,8 +132,7 @@ function sortRows(list) {
     rank: (r) => r.rank, farmfirst: (r) => -r.farm_first, readiness: (r) => -r.readiness,
     tvl: (r) => -r.tvl_usd, growth: (r) => -(r.derivation.relGrowth ?? -999),
     age: (r) => -(r.age_days ?? -1), multiple: (r) => -r.derivation.effectiveMultiple,
-    valuePerWeek: (r) => -r.value_per_week, discount: (r) => r.multiple_vs_peers ?? 99,
-    bull: (r) => r.scen_bull_rank, resilient: (r) => r.scen_bear_rank,
+    valuePerWeek: (r) => -r.value_per_week, bearRank: (r) => r.bear_rank ?? r.rank,
   }[state.sort] ?? ((r) => r.rank);
   return [...list].sort((a, b) => key(a) - key(b) || a.rank - b.rank);
 }
@@ -186,19 +167,21 @@ function rowHtml(r) {
     : `<span class="${d.relGrowth >= 0 ? 'up' : 'down'}">${signed1(d.relGrowth)} pts</span><span class="rel">7d ${signed1(r.change_7d ?? 0)}% · tide ${signed1(d.tide)}%</span>`;
   const vsPeers = r.multiple_vs_peers === null
     ? `${mult(d.effectiveMultiple)}×<small>no peer set</small>`
-    : `${mult(d.effectiveMultiple)}×<small>peer ${money(r.peer_median_value)} · ${pctSigned(r.peer_deviation_pct)}</small>`;
+    : `${mult(d.effectiveMultiple)}×<small>${mult(r.multiple_vs_peers)}× peer median ${mult(r.peer_median_ratio)}×</small>`;
   const badges =
     (r.on_watchlist ? '<span class="badge watch">WATCHLIST</span>' : '') +
     (r.tvl_usd < R.meta.floor_usd ? '<span class="badge early">EARLY</span>' : '') +
     gradeBadge(r.band.grade);
+  // Short row verdict (size, category rank, age); growth and peer
+  // context have their own columns, the full verdict is in detail.
+  const shortVerdict = `${money(r.tvl_usd)} TVL · ${Math.round(d.tvlPctCat * 100)}th pct of ${r.category ?? 'Uncategorised'} · ${ageText(r.age_days)} tokenless`;
   return `<tr data-slug="${esc(r.slug)}">
     <td class="rank-cell num">${r.rank}</td>
     <td><span class="pname">${esc(r.name)}</span>${badges}
       <div class="pmeta">${esc(r.category ?? 'Uncategorised')} · ${esc(r.family)} · ${esc(r.chains[0] ?? '')}${r.chains.length > 1 ? ` +${r.chains.length - 1}` : ''}</div>
-      <div class="verdict" title="${esc(r.evidence_line)}">${esc(r.evidence_line)}</div></td>
+      <div class="verdict">${esc(shortVerdict)}</div></td>
     <td class="num"><span class="implied">${money(r.implied_value_usd)}</span>
-      <div class="bandline">50% ${money(d.bandLo50)}–${money(d.bandHi50)}</div>
-      <div class="scenline">${esc(scenText(r))}</div>${bandBarHtml(r)}</td>
+      <div class="bandline">50% ${money(d.bandLo50)}–${money(d.bandHi50)} · bear #${r.bear_rank ?? r.rank}</div>${bandBarHtml(r)}</td>
     <td class="num mult">${vsPeers}</td>
     <td class="num">${money(r.tvl_usd)}</td>
     <td class="num">${rel}</td>
@@ -326,12 +309,13 @@ function renderCompare() {
   // Each measure: label, numeric getter, row formatter, whether high wins.
   const measures = [
     ['Implied value', (r) => r.implied_value_usd, (r) => money(r.implied_value_usd), true],
-    ['Peer-median value', (r) => r.peer_median_value ?? 0, (r) => (r.peer_median_value === null ? 'n/a' : `${money(r.peer_median_value)} (${pctSigned(r.peer_deviation_pct)})`), true],
-    ['Bear / Bull rank', (r) => r.scen_bear_rank, (r) => `#${r.scen_bear_rank} / #${r.scen_bull_rank}`, false],
-    ['50% band', (r) => r.derivation.bandHi50 - r.derivation.bandLo50, (r) => `${money(r.derivation.bandLo50)}–${money(r.derivation.bandHi50)}`, false],
+    ['50% band width', (r) => r.derivation.bandHi50 - r.derivation.bandLo50, (r) => `${money(r.derivation.bandLo50)}–${money(r.derivation.bandHi50)}`, false],
+    ['× TVL vs peer median', (r) => r.multiple_vs_peers ?? 99, (r) => (r.multiple_vs_peers === null ? 'n/a' : `${mult(r.multiple_vs_peers)}×`), false],
+    ['Bear-case rank', (r) => r.bear_rank ?? r.rank, (r) => `#${r.bear_rank ?? r.rank} (base #${r.rank})`, false],
+    ['Peer-median price', (r) => r.peer_median_implied ?? 0, (r) => (r.peer_median_implied ? money(r.peer_median_implied) : 'n/a'), true],
     ['Readiness', (r) => r.readiness, (r) => `${r.readiness}/100`, true],
-    ['Farm capital + fees', (r) => r.farm_totals.capital + r.farm_totals.feesHi, (r) => `${moneyFull(r.farm_totals.capital)} + $${r.farm_totals.feesLo.toFixed(2)}–$${r.farm_totals.feesHi.toFixed(2)}`, false],
-    ['Plan length', (r) => r.farm_totals.weeks, (r) => `${r.farm_totals.weeks} weeks · review ${r.review_date}`, false],
+    ['Farm capital', (r) => r.farm_totals.capital, (r) => moneyFull(r.farm_totals.capital), false],
+    ['Plan length', (r) => r.farm_totals.weeks, (r) => `${r.farm_totals.weeks} weeks`, false],
     ['Implied per farm week', (r) => r.value_per_week, (r) => money(r.value_per_week), true],
   ];
   const head = picked.map((r) => `<th class="num">#${r.rank} ${esc(r.name)}</th>`).join('');
@@ -355,6 +339,8 @@ const FLAG_TEXT = {
   'growth-unreported': '7d growth unreported',
   'thin-evidence': 'Thin evidence (grade C band)',
   'early-below-floor': 'Below the $50M watchlist floor — early',
+  'priced-rich-vs-peers': 'Priced above 1.5× traded-peer median',
+  'rank-fragile': 'Bear-case rank falls 30+ places',
 };
 
 // Waterfall: size term in dollars, then each fitted factor with the
@@ -407,35 +393,7 @@ function peerTableHtml(r) {
   return `<div class="table-wrap"><table class="mini">
     <thead><tr><th>Traded peer</th><th class="num">TVL</th><th class="num">Actual cap</th><th class="num">Cap/TVL</th><th class="num">Blind prediction</th><th class="num">Error</th></tr></thead>
     <tbody>${body}</tbody></table></div>
-    <p class="note">Five traded peers nearest in size, same family first; blind predictions leave each peer out. Large errors are mismatched comparables the median fit does not chase. <b>Peer-median value: ${r.peer_median_value === null ? 'n/a' : `${money(r.peer_median_value)} (${mult(r.peer_median_ratio)}× TVL)`} vs model ${money(r.implied_value_usd)} — ${esc(r.peer_verdict)}${r.peer_deviation_pct === null ? '' : ` (${pctSigned(r.peer_deviation_pct)})`}.</b></p>`;
-}
-
-function scenarioHtml(r) {
-  const d = r.derivation;
-  const row = (label, val, rank, note) => `<tr><td>${label}</td><td class="num">${money(val)}</td><td class="num">#${rank}</td><td>${note}</td></tr>`;
-  return `<div class="table-wrap"><table class="mini">
-    <thead><tr><th>Scenario</th><th class="num">Value</th><th class="num">Rank*</th><th>Meaning</th></tr></thead>
-    <tbody>
-    ${row('Bear', r.scen_bear_value, r.scen_bear_rank, '50% band low (25th-pct blind residual)')}
-    ${row('Base', r.implied_value_usd, r.rank, 'Median fit on today\u2019s record')}
-    ${row('Bull', r.scen_bull_value, r.scen_bull_rank, '50% band high (75th-pct blind residual)')}
-    </tbody></table></div>
-    <p class="note">*Each scenario re-ranks all ${rows.length} rows at that scenario\u2019s values. TVL +10% alone → ${money(d.impliedTvlPlus10)}; growth at tide → ${money(d.impliedAtTide)}. Scenarios state uncertainty, not a forecast.</p>`;
-}
-
-function killHtml(r) {
-  const body = r.kill_switches.map((k) => `<tr><td>${esc(k.check)}</td><td>${esc(k.now)}</td><td>${esc(k.stop)}</td></tr>`).join('');
-  return `<div class="table-wrap"><table class="mini kill">
-    <thead><tr><th>Check (fresh data)</th><th>Now (snapshot)</th><th>Stop rule</th></tr></thead>
-    <tbody>${body}</tbody></table></div>
-    <p class="note">Test every switch before adding funds. Review date ${esc(r.review_date)} = snapshot + plan + 2 weeks.</p>`;
-}
-
-function checklistHtml(r) {
-  const body = r.checklist.map((c) => `<tr><td>${esc(c.when)}</td><td>${esc(c.action)}</td><td>${esc(c.cost)}</td><td>${esc(c.check)}</td></tr>`).join('');
-  return `<div class="table-wrap"><table class="mini check">
-    <thead><tr><th>When</th><th>Do</th><th>Cost</th><th>Verify</th></tr></thead>
-    <tbody>${body}</tbody></table></div>`;
+    <p class="note">Five traded protocols nearest in size, same family first. “Blind prediction” priced each peer with itself left out — the same test behind the bands. Large errors are mismatched comparables (a whole-token cap paired with a slice of TVL); the median fit deliberately does not chase them. This row: ${mult(r.derivation.effectiveMultiple)}× TVL${r.peer_median_ratio === null ? '' : ` vs peer median ${mult(r.peer_median_ratio)}×`}.</p>`;
 }
 
 // Farm plan: budget chips, week bars, six steps each with cost + time.
@@ -449,13 +407,14 @@ function farmPlanHtml(r) {
     </div></div>`).join('');
   return `<div class="budget">
       <span>Capital <b>${moneyFull(t.capital)}</b></span>
-      <span>Fees <b>$${t.feesLo.toFixed(2)}–$${t.feesHi.toFixed(2)}</b> (~${t.estTx} tx)</span>
-      <span>All-in ≤ <b>${moneyFull(t.capital + t.feesHi)}</b></span>
-      <span><b>${t.sessionsPerWeek}×/wk · ${t.sessions} sessions · ≈${t.handsOnMinutes} min</b></span>
-      <span>Review <b>${esc(r.review_date)}</b></span>
+      <span>Est. fees <b>$${t.feesLo.toFixed(2)}–$${t.feesHi.toFixed(2)}</b> (~${t.estTx} tx)</span>
+      <span>Cadence <b>${t.sessionsPerWeek}× / week · ${t.sessions} sessions</b></span>
+      <span>Hands-on <b>≈ ${t.handsOnMinutes} min</b></span>
+      <span>Implied per week <b>${money(r.value_per_week)}</b></span>
     </div>
     <div class="weekbars">${weeks}</div><div class="weeklabels">${weekLabels}</div>
-    <p class="note">Spread activity across weeks — records that span time are what snapshots reward. Capital is at risk in the protocol, not a fee; fees above are the sunk cost.</p>
+    <p class="note">One bar per week. Spread activity across weeks — records that span time are what snapshots reward.</p>
+    ${checklistHtml(r)}
     ${steps}`;
 }
 
@@ -476,6 +435,57 @@ function bandHtml(r) {
   </div>`;
 }
 
+// Peer-median check: this row's price against traded peers, family and category.
+function peerCheckHtml(r) {
+  const d = r.derivation;
+  const line = (k, v) => `<div class="chk-row"><span>${k}</span><b>${v}</b></div>`;
+  const disc = r.peer_discount_pct === null || r.peer_discount_pct === undefined
+    ? 'n/a'
+    : `${r.peer_discount_pct >= 0 ? '+' : ''}${r.peer_discount_pct.toFixed(0)}% vs peer-median price`;
+  return `<div class="chk-card"><h4>Peer-median check</h4>
+    ${line('This row', `${mult(d.effectiveMultiple)}× TVL · ${money(r.implied_value_usd)}`)}
+    ${line('5 traded peers (median)', r.peer_median_ratio === null ? 'no peer set' : `${mult(r.peer_median_ratio)}× · ${money(r.peer_median_implied ?? 0)} at median`)}
+    ${line('Family traded median', r.family_median_ratio === null || r.family_median_ratio === undefined ? 'n/a' : `${mult(r.family_median_ratio)}× TVL`)}
+    ${line('Category board median', r.category_median_implied ? `${money(r.category_median_implied)} · #${r.category_rank} of ${r.category_n} in ${esc(r.category ?? 'Uncategorised')}` : 'n/a')}
+    ${line('Discount / premium', disc)}
+  </div>`;
+}
+
+// Scenario ranks: where this row sits if one input moves, board held still.
+function scenarioHtml(r) {
+  const list = Array.isArray(r.scenarios) && r.scenarios.length ? r.scenarios : [];
+  if (!list.length) return '';
+  const rowsHtml = list.map((s) => {
+    const delta = s.rank - r.rank;
+    const cls = delta < 0 ? 'up' : delta > 0 ? 'down' : '';
+    const dt = delta === 0 ? '—' : `${delta > 0 ? '+' : ''}${delta}`;
+    return `<div class="chk-row"><span>${esc(s.label)}</span><b>${money(s.value)} · #${s.rank} <i class="${cls}">${dt}</i></b></div>`;
+  }).join('');
+  return `<div class="chk-card"><h4>Scenario ranks</h4>${rowsHtml}
+    <p class="note">Each rank moves only this row; bear/bull price it at its 50% band edges.</p></div>`;
+}
+
+// Quantified invalidation triggers: exact levels that would change the call.
+function triggerHtml(r) {
+  const list = Array.isArray(r.triggers) ? r.triggers : [];
+  if (!list.length) return '';
+  const rowsHtml = list.map((t) => `<div class="trig">
+      <span class="trig-dot ${esc(t.status)}"></span>
+      <div><b>${esc(t.label)}:</b> now ${esc(t.current)} · trigger ${esc(t.threshold)}
+      <small>${esc(t.action)}</small></div>
+    </div>`).join('');
+  return `<div class="chk-card"><h4>What would change this call</h4>${rowsHtml}</div>`;
+}
+
+// Farm checklist: the plan as tickable week-by-week items.
+function checklistHtml(r) {
+  const list = Array.isArray(r.checklist) ? r.checklist : [];
+  if (!list.length) return '';
+  const items = list.map((c) => `<label class="chk-item"><input type="checkbox">
+      <span class="chk-when">${esc(c.when)}</span><span>${esc(c.item)} <small>(${esc(c.cost)})</small></span></label>`).join('');
+  return `<div class="checklist"><h4>Farm checklist — tick as you go</h4>${items}</div>`;
+}
+
 function renderDetail(slug) {
   const r = bySlug.get(slug);
   if (!r) return;
@@ -494,31 +504,31 @@ function renderDetail(slug) {
       </div>
       <div class="detail-value">
         <div class="big">${money(r.implied_value_usd)}</div>
-        <div class="sub">implied · ${mult(d.effectiveMultiple)}× TVL · ${esc(peerText(r))}</div>
-        <div class="sub">Base #${r.rank} · Bear #${r.scen_bear_rank} (${money(r.scen_bear_value)}) · Bull #${r.scen_bull_rank} (${money(r.scen_bull_value)})</div>
+        <div class="sub">implied value · ${mult(d.effectiveMultiple)}× TVL${r.multiple_vs_peers === null ? '' : ` · ${mult(r.multiple_vs_peers)}× peer median`}</div>
+        <div class="sub">50% band ${money(d.bandLo50)} – ${money(d.bandHi50)}</div>
       </div>
     </div>
-    <div class="verdict-box"><b>Why #${r.rank}:</b> ${esc(r.verdict)} <b>Evidence:</b> ${esc(r.evidence_line)}.${r.flags.length ? '' : ' No risk flags.'}</div>
+    <div class="verdict-box"><b>Why #${r.rank}:</b> ${esc(r.verdict)}.${r.flags.length ? '' : ' No risk flags on this row.'}</div>
     ${flags}
     ${bandHtml(r)}
+    <div class="check-strip">${peerCheckHtml(r)}${scenarioHtml(r)}${triggerHtml(r)}</div>
   </div>
   <div class="detail-grid">
     <div class="card">
-      <h3>How the value is built — every term fitted</h3>
+      <h3>How the value is built — every term fitted, none typed in</h3>
       ${waterfallHtml(r)}
-      <h3 style="margin-top:12px">Peer-median value — the market yardstick</h3>
+      <h3 style="margin-top:14px">Traded peers — the evidence</h3>
       ${peerTableHtml(r)}
-      <h3 style="margin-top:12px">Scenarios — Bear / Base / Bull ranks</h3>
-      ${scenarioHtml(r)}
       <ul class="reasons">${r.reasons.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+      <div class="sens">
+        <span>If TVL were 10% higher: <b>${money(d.impliedTvlPlus10)}</b></span>
+        <span>If growth matched its tide: <b>${money(d.impliedAtTide)}</b></span>
+        <span>Value per farm week: <b>${money(r.value_per_week)}</b></span>
+      </div>
     </div>
     <div class="card">
       <h3>Farm plan — ${r.farm_totals.weeks} weeks, ${r.farm_totals.sessions} sessions</h3>
       ${farmPlanHtml(r)}
-      <h3 style="margin-top:12px">Farm checklist — dated, costed, verifiable</h3>
-      ${checklistHtml(r)}
-      <h3 style="margin-top:12px">Kill switches — quantified invalidation</h3>
-      ${killHtml(r)}
     </div>
   </div>`;
 }
@@ -569,7 +579,7 @@ function renderMethod() {
   ${c.tanhRel >= 0 ? '+' : '−'} ${Math.abs(c.tanhRel).toFixed(3)}·tanh((7d − tide)/25)  ${c.tideTerm >= 0 ? '+' : '−'} ${Math.abs(c.tideTerm).toFixed(3)}·(tide/10)
   ${c.logAge >= 0 ? '+' : '−'} ${Math.abs(c.logAge).toFixed(3)}·ln(1 + age/365)  ${c.ageMissing >= 0 ? '+' : '−'} ${Math.abs(c.ageMissing).toFixed(3)}·(age unreported)
   ${c.tvlPctCat >= 0 ? '+' : '−'} ${Math.abs(c.tvlPctCat).toFixed(3)}·(category TVL percentile)   [intercept ${f.intercept.toFixed(3)}]`;
-  const btRows = f.backtest.map((l) => `<tr${l.id === 'v8-full' ? ' style="color:var(--text);font-weight:650"' : ''}>
+  const btRows = f.backtest.map((l) => `<tr${l.id === 'v6-full' ? ' style="color:var(--text);font-weight:650"' : ''}>
       <td>${esc(l.label)}</td><td class="num">${l.medianAbsLogErr.toFixed(4)}</td>
       <td class="num">×${Math.exp(l.medianAbsLogErr).toFixed(1)}</td>
       <td class="num">${l.meanAbsLogErr.toFixed(4)}</td><td class="num">${l.spearman.toFixed(3)}</td></tr>`).join('');
@@ -578,14 +588,14 @@ function renderMethod() {
   $('method-body').innerHTML = `<div class="method-grid">
   <div class="card">
     <h3>The model — fitted from the snapshot on every run</h3>
-    <p class="note" style="margin:0 0 10px">No coefficient is typed in and no protocol is special-cased. Each run refits this equation on the ${R.meta.comparables} traded protocols as a <strong>conditional median</strong> (reweighted ridge minimising absolute log error). A median fit prices the typical protocol and leaves mismatched comparables in the residual tail, where the bands show them. Family/category/growth penalties come from deterministic 5-fold CV, pooled and shrunk where evidence is thin. v8 adds no fitted term: peer values, scenarios, kill switches and checklists below are arithmetic on these outputs.</p>
+    <p class="note" style="margin:0 0 10px">No coefficient is typed into the code and no protocol is special-cased. The program refits this equation on the ${R.meta.comparables} traded protocols each run, as a <strong>conditional median</strong> (iteratively reweighted ridge minimising absolute log error — the same quantity the blind test reports). A median fit prices the typical protocol and leaves mismatched comparables (a whole-token cap paired with a slice of TVL) in the residual tail, where the bands show them. Penalties for family, category and growth scale are chosen by deterministic 5-fold cross-validation; family and category effects are pooled and shrunk toward zero where evidence is thin.</p>
     <div class="eq">${esc(eq)}</div>
     <ul class="how" style="margin-top:12px">
-      <li><strong>Size is a curve:</strong> elasticity ${f.elasticity_at.tvl10m.toFixed(2)} at $10M, ${f.elasticity_at.tvl100m.toFixed(2)} at $100M, ${f.elasticity_at.tvl1b.toFixed(2)} at $1B — mid-size TVL is discounted most.</li>
-      <li><strong>Growth is two terms:</strong> beating the tide is discounted until TVL seasons; a rising tide earns a premium. Dropping both costs ~7%.</li>
-      <li><strong>Peer value:</strong> TVL × median cap/TVL of the five nearest traded peers. Deviation = model ÷ peer value, in dollars and percent.</li>
-      <li><strong>Scenarios &amp; kill switches:</strong> Bear/Bull re-rank at 50% band low/high. Kill thresholds (−30%/−50% TVL, −15 pts vs tide, token recorded, dated review) use only snapshot figures, so any reader can retest them.</li>
-      <li><strong>Age</strong> fits near zero for value; it drives readiness and plan length. Every input is a snapshot figure; traded protocols are comparables, never rows.</li>
+      <li><strong>Size is a curve:</strong> elasticity ${f.elasticity_at.tvl10m.toFixed(2)} at $10M TVL, ${f.elasticity_at.tvl100m.toFixed(2)} at $100M, ${f.elasticity_at.tvl1b.toFixed(2)} at $1B. The traded market discounts mid-size TVL most.</li>
+      <li><strong>Growth is two terms:</strong> beating the category tide is discounted until TVL seasons; a rising tide itself carries a premium. One term cannot say both — dropping both costs ~7% median error (ablations below).</li>
+      <li><strong>Age fits near zero</strong> for value, so age drives farm readiness and plan length instead. Chain breadth likewise stays out of value.</li>
+      <li><strong>Every input is a snapshot figure:</strong> TVL, 7-day growth against its category tide, category TVL percentile, tokenless age, family/category from DefiLlama's record. Traded protocols are comparables, never rows.</li>
+      <li><strong>Checks a reader can re-run:</strong> each detail view prices the row against its traded-peer median, re-ranks it under stated scenarios (TVL ±, growth at tide, band edges), and solves the exact TVL / growth / tide levels that would cut its value 15–25% — so next week's snapshot can falsify today's call.</li>
     </ul>
   </div>
   <div class="card">
@@ -673,10 +683,6 @@ function wireEvents() {
     const card = e.target.closest('[data-slug]');
     if (card) openDetail(card.dataset.slug);
   });
-  $('starthere').addEventListener('click', (e) => {
-    const card = e.target.closest('[data-slug]');
-    if (card) openDetail(card.dataset.slug);
-  });
 }
 
 function applyInitialState() {
@@ -688,7 +694,6 @@ function init() {
   readUrlParams();
   renderHeader();
   renderFarmFirst();
-  renderStartHere();
   buildFilterOptions();
   applyInitialState();
   wireEvents();
