@@ -1,4 +1,4 @@
-// Launch Radar v5 — entrypoint (Node 22, standard library only).
+// Launch Radar v6 — entrypoint (Node 22, standard library only).
 //
 // Reads the sealed snapshot, fits the median-ridge value model on
 // the tokenised protocols it carries, ranks every rankable
@@ -40,7 +40,7 @@ function argValue(name: string, fallback: string): string {
 }
 
 function fail(message: string): never {
-  process.stderr.write(`launch radar v5: ${message}\n`);
+  process.stderr.write(`launch radar v6: ${message}\n`);
   process.exit(1);
 }
 
@@ -99,14 +99,14 @@ writeFileSync(
   buildDossier(outDir, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: DASHBOARD_CAPS }),
 );
 
-const headline = radar.fit.backtest.find((line) => line.id === 'v5-full');
-const nested = radar.fit.backtest.find((line) => line.id === 'v5-nested');
+const headline = radar.fit.backtest.find((line) => line.id === 'v6-full');
+const nested = radar.fit.backtest.find((line) => line.id === 'v6-nested');
 const v4line = radar.fit.backtest.find((line) => line.id === 'v4-model');
 process.stdout.write(
-  `launch radar v5: ${snapshot.protocols.length} protocols, ${radar.meta.comparables} comparables fitted, ` +
+  `launch radar v6: ${snapshot.protocols.length} protocols, ${radar.meta.comparables} comparables fitted, ` +
     `${board.length} pre-token rows ranked (watchlist ${snapshot.watchlist.length}/${snapshot.watchlist.length})\n` +
-    `launch radar v5: leave-one-out median |log err| ${headline?.medianAbsLogErr} (nested check ${nested?.medianAbsLogErr}; ` +
+    `launch radar v6: leave-one-out median |log err| ${headline?.medianAbsLogErr} (nested check ${nested?.medianAbsLogErr}; ` +
     `v4 model recomputed ${v4line?.medianAbsLogErr}); relevant subset ${radar.fit.relevant_median}\n` +
-    `launch radar v5: wrote board.json, data.js, dashboard (${dashboardFiles.length} files), ` +
+    `launch radar v6: wrote board.json, data.js, dashboard (${dashboardFiles.length} files), ` +
     `screenshots (${screenshots.length} images) and dossier.json to ${outDir}\n`,
 );

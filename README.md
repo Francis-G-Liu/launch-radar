@@ -1,4 +1,4 @@
-# launch-radar v5
+# launch-radar v6
 
 [![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![rank](https://make.fun/badge/token-radar-01/Francis-G-Liu/launch-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
@@ -8,9 +8,18 @@ A token launch radar for make.fun's token-radar-01 bounty: the
 pre-token protocols of a sealed DefiLlama snapshot, ranked by an
 implied token value fitted as a **median** on the protocols whose
 tokens already trade — and tested by leaving each of them out in
-turn. Every row carries a local uncertainty band with an evidence
-grade, a plain-English derivation, traded market peers, and a
-costed farm plan.
+turn. The board opens with its answer (the five protocols to farm
+first, and why), every row carries a one-line verdict, a local
+uncertainty band, its multiple against traded peers, and a costed
+farm plan.
+
+v6 keeps v5's model exactly (same fit, same leave-one-out score)
+and rebuilds the presentation around what a reader can verify at
+a glance: a headline answer with no duplicate picks, ten ranked
+rows visible on the first screen, the blind-test calibration
+chart on the board itself, a detail view that shows the full
+derivation, the traded peers behind the price (actual caps and
+blind predictions), and all six farm steps with cost and time.
 
 ## The model
 
@@ -57,20 +66,24 @@ the dashboard.
   and plan length instead of value. Chain breadth likewise stays
   out of value.
 
-Leave-one-out on the 128 comparables: median |log err| **1.1887**,
-mean **1.5136**, Spearman **0.4837** — against 1.2748 / 1.5839 /
-0.4268 for the v4 Huber-mean model recomputed on the identical
-protocol (−6.8% median, −4.4% mean). A nested check that re-runs
-the penalty search inside every fold scores 1.2048, bounding
-tuning optimism at ~1%. On the 92 board-relevant comparables v5
-scores 1.1778 against v4's 1.3117 (−10.2%). Every ablation is in
-the dashboard's Method view and in `RESULTS.md`.
+Leave-one-out on the 128 comparables: median |log err| **1.1887**
+(typical error ×3.3), mean **1.5136**, Spearman **0.4837** —
+against 1.2748 / 1.5839 / 0.4268 for the v4 Huber-mean model
+recomputed on the identical protocol (−6.8% median, −4.4% mean).
+A nested check that re-runs the penalty search inside every fold
+scores 1.2048, bounding tuning optimism at ~1%. On the 92
+board-relevant comparables the score is 1.1778 against v4's
+1.3117 (−10.2%). Every ablation is in the dashboard's Method view
+and in `RESULTS.md`.
 
 Each row's band is local: 50% and 80% ranges from its own
 family's leave-one-out residuals, topped up by nearest
 comparables when thin and shrunk toward the global band
 (×0.30–×3.25 at 50%). Evidence grades: A = 117 rows, B = 43,
-C = 38.
+C = 38. Each row also states its implied multiple next to the
+median multiple of its five nearest traded peers, so a small
+multiple (the board's #1 prices at 0.021× TVL against a peer
+median of 0.044×) reads as market context, not as a broken model.
 
 The board ranks all 198 pre-token protocols passing the snapshot
 watchlist's exclusion rule (watchlist 40/40 covered; 138 rows
@@ -80,12 +93,12 @@ of traded tokens (144) are set aside with reasons. “Records no
 token” describes DefiLlama's record, not proof that no token
 exists; nothing here predicts a launch.
 
-Each farm plan has six steps with explicit cost and time: wallet
-setup, category-specific actions, a weekly cadence sized to the
-protocol's age and momentum, a second-chain or governance step,
-and record-keeping with stop conditions. The detail view totals
-capital, estimated fees, sessions and hands-on minutes, with a
-week-by-week timeline.
+Each farm plan has six titled steps with explicit cost and time:
+wallet setup, two category-specific core actions, a weekly
+cadence sized to the protocol's age and momentum, a second-chain
+or governance step, and records with stop conditions. The detail
+view totals capital, estimated fees, sessions and hands-on
+minutes, with a week-by-week timeline.
 
 ## Run it
 
@@ -97,22 +110,26 @@ Writes `board.json`, `data.js`, `dashboard/`, `screenshots/` and
 `dossier.json` to `out/`. Serve `out/` statically and open
 `dashboard/index.html`; the page needs no network. Node 22+,
 standard library only. Two runs write identical bytes (verified).
+Screenshot states are deep-linkable (`?detail=<slug>`,
+`?seg=watch`, `?compare=<slug>,<slug>`).
 
 ## Layout
 
 - `main.ts` — entrypoint: snapshot in, board + dashboard + dossier out.
 - `lib/model.ts` — feature extraction, median-ridge fitting, CV
   penalty search, leave-one-out + nested backtest with ablations,
-  local bands and evidence grades, board construction, farm-plan
-  generation, gate-mirroring validation.
-- `dashboard/` — `index.html`, `app.css`, `app.js`: board with
-  start-here picks, segment chips, filters/sorts, a three-way
-  compare tray and an analysis rail; per-protocol detail with
-  band bar, derivation waterfall, rank reasons, sensitivities,
-  traded peers and the farm budget; analysis charts (size curve,
-  LOO calibration, family factors, tides, separation, category
-  table); a method view printing the fitted equation, backtest,
-  penalty search and limits.
-- `screenshots/` — board, detail and filtered renders (1280×800).
+  local bands and evidence grades, per-row verdicts and peer
+  context, board construction, farm-plan generation,
+  gate-mirroring validation.
+- `dashboard/` — `index.html`, `app.css`, `app.js`: headline
+  farm-first answer, KPI line, board with per-row verdicts,
+  segment chips (incl. “priced below peers”), filters/sorts, a
+  three-way compare tray, and a rail with the blind-test
+  calibration chart; per-protocol detail with verdict box, band
+  bar, derivation waterfall with running values, traded-peer
+  evidence table, sensitivities and the full farm budget;
+  analysis charts and a method view printing the fitted
+  equation, the blind test in plain multiples, and the limits.
+- `screenshots/` — board, detail and filtered renders (1440×1152).
 - `vendor/makefun-board.ts` — make.fun's dossier library, unchanged.
 - `RESULTS.md` — backtest evidence, rubric mapping, gate self-check.
