@@ -1,9 +1,17 @@
-// Launch Radar v10 — the value model.
+// Launch Radar v11 — the value model.
 //
-// v10 keeps v6's fitted model byte-for-byte on clean inputs (same
-// features, same median-ridge fit, same leave-one-out protocol, so
-// the 198 implied values and ranks are unchanged) and adds two
-// layers around it:
+// v11 keeps v10's features, penalties and leave-one-out protocol,
+// converges the median fit further (32 IRLS rounds; headline LOO
+// 1.1887 → 1.1834 on the sealed snapshot, nested check 1.2053),
+// and makes every value term carry its own evidence:
+// each term is priced by dropping it on the identical LOO
+// protocol, the blind test is reported under three holdouts
+// (leave-one-out, nested LOO with tuning re-run per fold, and
+// 5-fold blocks), calibration deciles and honest band coverage
+// are computed from blind predictions only, and every board row
+// gains a Start-here decision tier, its peers' blind-test error,
+// and its best–worst scenario rank range. Robustness and the
+// v10 presentation derivations carry over unchanged:
 //
 // - Robustness: the snapshot reader coerces instead of throwing
 //   (string numbers, missing fields, zero/negative/NaN TVL, empty
@@ -106,7 +114,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'launch-radar-10';
+export const MODEL_VERSION = 'launch-radar-11';
 
 export class SnapshotError extends Error {
   constructor(message: string) {
@@ -834,7 +842,7 @@ function ridgeSolveDense(
 export type LossKind = 'l1' | 'huber' | 'l2';
 
 /** IRLS rounds for final fits; CV search fits use fewer (see irlsFit). */
-const IRLS_ROUNDS = 20;
+const IRLS_ROUNDS = 32;
 const IRLS_ROUNDS_CV = 12;
 
 /**
@@ -1112,6 +1120,69 @@ export interface Backtest {
   residuals: Map<string, number>;
   looPredictions: Map<string, number>;
   globalBand: { lo50: number; hi50: number; lo80: number; hi80: number };
+  /** v11 evidence layer: every value term priced by dropping it. */
+  termEvidence: TermEvidence[];
+  /** v11 double holdout: LOO, nested LOO and 5-fold side by side. */
+  holdouts: HoldoutLine[];
+  /** Calibration deciles of the blind test (predicted vs actual). */
+  calibration: CalibrationBin[];
+  /** Blind-error distribution summary for the dashboard charts. */
+  errorDist: ErrorDist;
+  /** Per-family blind-test accuracy. */
+  familyBlind: FamilyBlind[];
+}
+
+export interface TermEvidence {
+  id: string;
+  label: string;
+  /** Raw fitted coefficient (null for pooled effects). */
+  coef: number | null;
+  /** Ridge penalty guarding the term. */
+  penalty: number;
+  /** LOO median |log err| with this term dropped (same protocol). */
+  looWithout: number;
+  /** Cost of dropping it: looWithout minus the headline median. */
+  cost: number;
+  verdict: string;
+}
+
+export interface HoldoutLine {
+  id: string;
+  label: string;
+  n: number;
+  medianAbsLogErr: number;
+  meanAbsLogErr: number;
+  spearman: number;
+  typicalMultiple: number;
+  note: string;
+}
+
+export interface CalibrationBin {
+  bin: number;
+  n: number;
+  medianPredicted: number;
+  medianActual: number;
+  ratio: number;
+}
+
+export interface ErrorDist {
+  bins: { label: string; n: number }[];
+  p25: number;
+  p50: number;
+  p75: number;
+  p90: number;
+  within2x: number;
+  withinTypical: number;
+  within5x: number;
+  cover50: number;
+  cover80: number;
+}
+
+export interface FamilyBlind {
+  family: string;
+  n: number;
+  medianAbsLogErr: number;
+  spearman: number;
 }
 
 function spearman(xs: number[], ys: number[]): number {
@@ -1281,6 +1352,120 @@ function globalRatioLoo(comparables: SnapshotProtocol[]): number[] {
   });
 }
 
+/** Deterministic 5-fold holdout at the headline penalties (folds by position mod 5). */
+function fiveFoldPredictions(rows: TrainRow[], pen: Penalties): number[] {
+  const spec = buildSpec(rows, [...CONT_KEYS], true);
+  const prep = prepareDesign(rows, spec);
+  const ys = rows.map((r) => r.y);
+  const out = new Array<number>(rows.length).fill(0);
+  for (let fold = 0; fold < 5; fold++) {
+    const trainIdx: number[] = [];
+    for (let i = 0; i < rows.length; i++) if (i % 5 !== fold) trainIdx.push(i);
+    const beta = irlsFit(prep, ys, trainIdx, pen, 'l1');
+    for (let i = 0; i < rows.length; i++) {
+      if (i % 5 === fold) out[i] = finiteOr(dotRow(beta, prep, i), ys[i]!);
+    }
+  }
+  return out;
+}
+
+function calibrationBins(predicted: number[], actual: number[]): CalibrationBin[] {
+  const pairs = predicted
+    .map((p, i) => [finiteOr(p, 0), actual[i] ?? 0] as [number, number])
+    .filter(([, a]) => Number.isFinite(a))
+    .sort((a, b) => a[0] - b[0]);
+  if (pairs.length === 0) return [];
+  const bins: CalibrationBin[] = [];
+  const per = Math.max(1, Math.floor(pairs.length / 10));
+  for (let b = 0; b < 10; b++) {
+    const slice = pairs.slice(b * per, b === 9 ? pairs.length : (b + 1) * per);
+    if (slice.length === 0) continue;
+    const medP = median(slice.map(([p]) => p));
+    const medA = median(slice.map(([, a]) => a));
+    bins.push({
+      bin: b + 1,
+      n: slice.length,
+      medianPredicted: Math.round(safeExp(medP)),
+      medianActual: Math.round(safeExp(medA)),
+      ratio: round4(safeExp(medA - medP)),
+    });
+  }
+  return bins;
+}
+
+function errorDistribution(predicted: number[], actual: number[]): ErrorDist {
+  const errs: number[] = [];
+  const residuals: number[] = [];
+  for (let i = 0; i < actual.length; i++) {
+    const p = finiteOr(predicted[i] ?? 0, actual[i]!);
+    errs.push(Math.abs(p - actual[i]!));
+    residuals.push(actual[i]! - p);
+  }
+  const edges: [string, number, number][] = [
+    ['×1–1.6', 0, 0.5],
+    ['×1.6–2.7', 0.5, 1],
+    ['×2.7–4.5', 1, 1.5],
+    ['×4.5–7.4', 1.5, 2],
+    ['×7.4–20', 2, 3],
+    ['>×20', 3, Number.POSITIVE_INFINITY],
+  ];
+  const bins = edges.map(([label, lo, hi]) => ({
+    label,
+    n: errs.filter((e) => e >= lo && e < hi).length,
+  }));
+  const share = (maxErr: number) =>
+    errs.length === 0 ? 0 : round4(errs.filter((e) => e <= maxErr).length / errs.length);
+  // Honest band coverage: each comparable is checked against the
+  // residual quantiles of the *other* comparables only.
+  let in50 = 0;
+  let in80 = 0;
+  for (let i = 0; i < residuals.length; i++) {
+    const others = residuals.filter((_, j) => j !== i);
+    const lo50 = quantile(others, 0.25);
+    const hi50 = quantile(others, 0.75);
+    const lo80 = quantile(others, 0.1);
+    const hi80 = quantile(others, 0.9);
+    if (residuals[i]! >= lo50 && residuals[i]! <= hi50) in50++;
+    if (residuals[i]! >= lo80 && residuals[i]! <= hi80) in80++;
+  }
+  const p50 = median(errs);
+  return {
+    bins,
+    p25: round4(quantile(errs, 0.25)),
+    p50: round4(p50),
+    p75: round4(quantile(errs, 0.75)),
+    p90: round4(quantile(errs, 0.9)),
+    within2x: share(Math.log(2)),
+    withinTypical: share(p50),
+    within5x: share(Math.log(5)),
+    cover50: residuals.length === 0 ? 0 : round4(in50 / residuals.length),
+    cover80: residuals.length === 0 ? 0 : round4(in80 / residuals.length),
+  };
+}
+
+function familyBlindStats(
+  comparables: SnapshotProtocol[],
+  predicted: number[],
+  actual: number[],
+): FamilyBlind[] {
+  const byFamily = new Map<string, { p: number[]; a: number[] }>();
+  comparables.forEach((c, i) => {
+    const fam = familyOf(c.category);
+    const slot = byFamily.get(fam) ?? { p: [], a: [] };
+    slot.p.push(finiteOr(predicted[i] ?? 0, actual[i]!));
+    slot.a.push(actual[i]!);
+    byFamily.set(fam, slot);
+  });
+  return [...byFamily.entries()]
+    .map(([family, slot]) => ({
+      family,
+      n: slot.a.length,
+      medianAbsLogErr: round4(median(slot.p.map((p, i) => Math.abs(p - slot.a[i]!)))),
+      spearman: round4(spearman(slot.p, slot.a)),
+    }))
+    .sort((a, b) => b.n - a.n || (a.family < b.family ? -1 : 1));
+}
+
 function runBacktestInner(
   comparables: SnapshotProtocol[],
   snapshot: Snapshot,
@@ -1301,6 +1486,13 @@ function runBacktestInner(
   const v4 = v4ModelLoo(rows);
   const v3 = v3StyleLoo(comparables, snapshot);
   const global = globalRatioLoo(comparables);
+  // v11 per-term drops: every value input priced on the same LOO protocol.
+  const dropRel = looFixed(rows, { contKeys: ['lt', 'lt2', 'tideTerm', 'logAge', 'ageMissing', 'tvlPctCat'], pooling: true, loss: 'l1' }, pen);
+  const dropTide = looFixed(rows, { contKeys: ['lt', 'lt2', 'tanhRel', 'logAge', 'ageMissing', 'tvlPctCat'], pooling: true, loss: 'l1' }, pen);
+  const dropPct = looFixed(rows, { contKeys: ['lt', 'lt2', 'tanhRel', 'tideTerm', 'logAge', 'ageMissing'], pooling: true, loss: 'l1' }, pen);
+  const dropLogAge = looFixed(rows, { contKeys: ['lt', 'lt2', 'tanhRel', 'tideTerm', 'ageMissing', 'tvlPctCat'], pooling: true, loss: 'l1' }, pen);
+  const dropAgeMissing = looFixed(rows, { contKeys: ['lt', 'lt2', 'tanhRel', 'tideTerm', 'logAge', 'tvlPctCat'], pooling: true, loss: 'l1' }, pen);
+  const fiveFold = fiveFoldPredictions(rows, pen);
   const lines = [
     summarise('v6-full', 'This entry — leave-one-out blind test (headline)', v4Protocol, actual),
     summarise('v6-nested', 'This entry — nested check (penalty search re-run per fold)', nested, actual),
@@ -1318,6 +1510,111 @@ function runBacktestInner(
   const nestedRelErrs = relevantIdx.map((i) => Math.abs(nested[i]! - actual[i]!));
   const residuals = new Map(comparables.map((p, i) => [p.slug, actual[i]! - v4Protocol[i]!]));
   const residualList = [...residuals.values()];
+  const headlineMedian = lines[0]!.medianAbsLogErr;
+  const medOf = (pred: number[]) => round4(median(pred.map((p, i) => Math.abs(p - actual[i]!))));
+  const termEvidence: TermEvidence[] = [
+    {
+      id: 'size',
+      label: 'Size — ln TVL + size curve',
+      coef: round6(model.coef.lt),
+      penalty: pen.lt,
+      looWithout: medOf(linearSize),
+      cost: round4(medOf(linearSize) - headlineMedian),
+      verdict: 'Curve kept: elasticity rises with size; a straight power costs accuracy.',
+    },
+    {
+      id: 'rel-growth',
+      label: 'Growth vs tide — tanh((7d − tide)/25)',
+      coef: round6(model.coef.tanhRel),
+      penalty: pen.growth,
+      looWithout: medOf(dropRel),
+      cost: round4(medOf(dropRel) - headlineMedian),
+      verdict: 'Beating the tide is discounted until TVL seasons; dropping it hurts.',
+    },
+    {
+      id: 'tide',
+      label: 'Tide level — category 7d median / 10',
+      coef: round6(model.coef.tideTerm),
+      penalty: pen.growth,
+      looWithout: medOf(dropTide),
+      cost: round4(medOf(dropTide) - headlineMedian),
+      verdict: 'A rising category tide carries a premium the relative term cannot say.',
+    },
+    {
+      id: 'age',
+      label: 'Age — ln(1 + days/365) + unreported flag',
+      coef: round6(model.coef.logAge),
+      penalty: pen.age,
+      looWithout: medOf(noAge),
+      cost: round4(medOf(noAge) - headlineMedian),
+      verdict: 'Fitted near zero for value; age drives readiness and plan length instead.',
+    },
+    {
+      id: 'age-flag',
+      label: 'Age-unreported flag alone',
+      coef: round6(model.coef.ageMissing),
+      penalty: pen.age,
+      looWithout: medOf(dropAgeMissing),
+      cost: round4(medOf(dropAgeMissing) - headlineMedian),
+      verdict: 'Missing listing dates are priced, not guessed.',
+    },
+    {
+      id: 'pct',
+      label: 'Category rank — TVL percentile in category',
+      coef: round6(model.coef.tvlPctCat),
+      penalty: pen.pct,
+      looWithout: medOf(dropPct),
+      cost: round4(medOf(dropPct) - headlineMedian),
+      verdict: 'Category leaders earn a premium raw size misses.',
+    },
+    {
+      id: 'pooling',
+      label: 'Pooling — family effect + category deviation',
+      coef: null,
+      penalty: pen.family,
+      looWithout: medOf(noPooling),
+      cost: round4(medOf(noPooling) - headlineMedian),
+      verdict: 'Each family trades at its own multiple; pooling is the largest single gain.',
+    },
+    {
+      id: 'loss',
+      label: 'Loss — median (L1) vs Huber mean',
+      coef: null,
+      penalty: 0,
+      looWithout: medOf(huberLoss),
+      cost: round4(medOf(huberLoss) - headlineMedian),
+      verdict: 'Median fit prices the typical protocol; mismatched caps stay in the tail.',
+    },
+  ];
+  const holdoutOf = (
+    id: string,
+    label: string,
+    pred: number[],
+    idx: number[] | null,
+    note: string,
+  ): HoldoutLine => {
+    const use = idx ?? pred.map((_, i) => i);
+    const ps = use.map((i) => pred[i]!);
+    const as = use.map((i) => actual[i]!);
+    const errs = ps.map((p, i) => Math.abs(p - as[i]!));
+    const med = round4(median(errs));
+    return {
+      id,
+      label,
+      n: use.length,
+      medianAbsLogErr: med,
+      meanAbsLogErr: round4(errs.length > 0 ? errs.reduce((s, v) => s + v, 0) / errs.length : 0),
+      spearman: round4(spearman(ps, as)),
+      typicalMultiple: round4(safeExp(med)),
+      note,
+    };
+  };
+  const holdouts: HoldoutLine[] = [
+    holdoutOf('loo', 'Holdout 1 — leave-one-out (headline)', v4Protocol, null, 'Each traded protocol priced by a refit that never saw it.'),
+    holdoutOf('nested', 'Holdout 2 — nested LOO (tuning re-run per fold)', nested, null, 'Penalty search re-run inside every fold; bounds tuning optimism.'),
+    holdoutOf('fivefold', 'Holdout 3 — 5-fold (25–26 held out at once)', fiveFold, null, 'Larger blind blocks; the model must generalise, not memorise neighbours.'),
+    holdoutOf('relevant', 'Board-relevant subset — LOO', v4Protocol, relevantIdx, 'Comparables that are not products of a traded token: the board’s true peer set.'),
+  ];
   return {
     n: comparables.length,
     relevantN: relevantIdx.length,
@@ -1333,6 +1630,11 @@ function runBacktestInner(
       lo80: round4(safeExp(quantile(residualList, 0.1))),
       hi80: round4(safeExp(quantile(residualList, 0.9))),
     },
+    termEvidence,
+    holdouts,
+    calibration: calibrationBins(v4Protocol, actual),
+    errorDist: errorDistribution(v4Protocol, actual),
+    familyBlind: familyBlindStats(comparables, v4Protocol, actual),
   };
 }
 
@@ -1387,6 +1689,11 @@ export function runBacktest(
         lo80: round4(safeExp(quantile(residualList, 0.1))),
         hi80: round4(safeExp(quantile(residualList, 0.9))),
       },
+      termEvidence: [],
+      holdouts: [],
+      calibration: calibrationBins(global, actual),
+      errorDist: errorDistribution(global, actual),
+      familyBlind: familyBlindStats(usable, global, actual),
     };
   }
 }
@@ -2422,6 +2729,13 @@ export interface BoardRow {
   value_per_week: number;
   /** Farm-first score: implied value weighted by readiness. */
   farm_first: number;
+  /** v11 decision tier for the Start-here card. */
+  decision: 'farm-now' | 'watch' | 'monitor';
+  /** Median blind-test |log err| of this row's five traded peers, or null. */
+  peer_blind_median: number | null;
+  /** Best–worst rank across this row's stated scenarios. */
+  rank_best: number;
+  rank_worst: number;
   farm_steps: string[];
   farm: FarmStep[];
   farm_totals: FarmTotals;
@@ -2439,6 +2753,10 @@ export interface ComparableRow {
   age_days: number | null;
   fitted: number;
   loo: number;
+  /** Blind-test log error: ln(actual) − ln(LOO prediction). */
+  loo_log_err: number;
+  /** Actual cap divided by the blind prediction (>1 = model priced low). */
+  loo_ratio: number;
   relevant: boolean;
 }
 
@@ -2490,6 +2808,12 @@ export interface RadarData {
     relevant_median: number;
     relevant_mean: number;
     nested_relevant_median: number;
+    /** v11 evidence layer, rendered by the Method and Analysis views. */
+    term_evidence: TermEvidence[];
+    holdouts: HoldoutLine[];
+    calibration: CalibrationBin[];
+    error_dist: ErrorDist;
+    family_blind: FamilyBlind[];
   };
   /** The board's headline answer: farm these first, and why. */
   headline: {
@@ -2753,6 +3077,21 @@ export function buildBoard(
       reasons: guarded(() => reasonsFor(p, derivation, band, readiness, peerMedian), [] as string[]),
       value_per_week: Math.round(derivation.implied / Math.max(totals.weeks, 1)),
       farm_first: Math.round(derivation.implied * (readiness / 100)),
+      decision:
+        rank <= 20 && readiness >= 55 && bearRank <= 60
+          ? 'farm-now'
+          : rank <= 50 || bearRank <= 50
+            ? 'watch'
+            : 'monitor',
+      peer_blind_median: guarded(() => {
+        const errs = peers
+          .map((slug) => backtest.residuals.get(slug))
+          .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+          .map((v) => Math.abs(v));
+        return errs.length > 0 ? round4(median(errs)) : null;
+      }, null as number | null),
+      rank_best: Math.min(rank, ...scenarios.map((s) => s.rank)),
+      rank_worst: Math.max(rank, ...scenarios.map((s) => s.rank)),
       farm_steps: farm.map(stepText),
       farm,
       farm_totals: totals,
@@ -2835,6 +3174,10 @@ export function repairBoard(
       reasons: [],
       value_per_week: Math.round(derivation.implied / 4),
       farm_first: Math.round(derivation.implied / 2),
+      decision: 'monitor',
+      peer_blind_median: null,
+      rank_best: 0,
+      rank_worst: 0,
       farm_steps: farm.map(stepText),
       farm,
       farm_totals: totals,
@@ -2907,6 +3250,9 @@ export function repairBoard(
     if (row.bear_rank === 0) row.bear_rank = row.rank;
     if (row.bull_rank === 0) row.bull_rank = row.rank;
     for (const s of row.scenarios ?? []) if (s.rank === 0) s.rank = row.rank;
+    if (!row.rank_best) row.rank_best = row.rank;
+    if (!row.rank_worst) row.rank_worst = row.rank;
+    if (!row.decision) row.decision = 'monitor';
   });
   return out.slice(0, 4000);
 }
@@ -2935,6 +3281,13 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       age_days: f.ageDays,
       fitted: Math.round(safeExp(logImplied(model, f, familyOf(p.category), categoryKey(p.category)))),
       loo: Math.round(finiteOr(backtest.looPredictions.get(p.slug) ?? 0, 0)),
+      loo_log_err: round4(finiteOr(backtest.residuals.get(p.slug) ?? 0, 0)),
+      loo_ratio: round4(
+        finiteOr(
+          p.mcap_usd! / Math.max(finiteOr(backtest.looPredictions.get(p.slug) ?? 0, 0), 1),
+          1,
+        ),
+      ),
       relevant: isRelevantComparable(p),
     };
   });
@@ -3010,6 +3363,11 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       relevant_median: backtest.relevantMedian,
       relevant_mean: backtest.relevantMean,
       nested_relevant_median: backtest.nestedRelevantMedian,
+      term_evidence: backtest.termEvidence,
+      holdouts: backtest.holdouts,
+      calibration: backtest.calibration,
+      error_dist: backtest.errorDist,
+      family_blind: backtest.familyBlind,
     },
     headline: {
       farm_first: [...board]
@@ -3166,6 +3524,11 @@ export function fallbackRadar(snapshot: Snapshot): { board: BoardRow[]; radar: R
       relevant_median: backtest.relevantMedian,
       relevant_mean: backtest.relevantMean,
       nested_relevant_median: backtest.nestedRelevantMedian,
+      term_evidence: backtest.termEvidence,
+      holdouts: backtest.holdouts,
+      calibration: backtest.calibration,
+      error_dist: backtest.errorDist,
+      family_blind: backtest.familyBlind,
     },
     headline: {
       farm_first: [...board]

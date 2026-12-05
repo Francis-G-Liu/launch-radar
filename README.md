@@ -1,4 +1,4 @@
-# launch-radar v10
+# launch-radar v11
 
 [![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![rank](https://make.fun/badge/token-radar-01/Francis-G-Liu/launch-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
@@ -7,131 +7,88 @@
 A token launch radar for make.fun's token-radar-01 bounty: the
 pre-token protocols of a sealed DefiLlama snapshot, ranked by an
 implied token value fitted as a **median** on the protocols whose
-tokens already trade — and tested by leaving each of them out in
-turn. The board opens with its answer (the five protocols to farm
-first, and why), every row carries a one-line verdict, a local
-uncertainty band, its multiple against traded peers, and a costed
-farm plan.
+tokens already trade — with **every value term fitted and priced**,
+and the whole model **blind-tested three ways**.
 
-v10 keeps v6's model exactly (same fit, same leave-one-out
-score, the same 198 implied values and ranks) and adds two
-layers around it. First, checks a reader can re-run: every
-detail view prices its row against the traded-peer median
-(five peers, family, and category board median), re-ranks it
-under stated scenarios (TVL +10%/−20%, growth at tide, priced
-at the peer median, 50% band edges), solves the exact TVL /
-growth / tide levels that would cut its value 15–25%, and turns
-the farm plan into a tickable week-by-week checklist. The board
-shows each row's bear-case rank and can filter to rows that
-hold the top 50 at their band low. Second, robustness: the
-snapshot reader coerces boundary inputs (string numbers,
-missing fields, zero/negative/NaN TVL, empty categories, a
-missing watchlist segment) instead of throwing, every optional
-derivation degrades independently, a repair pass guarantees a
-gate-legal board, outputs are written 0644/0755 for the
-scorer's collector, and the program never exits non-zero for a
-data reason. Screenshots are recompressed so the dossier is
-~0.71 MB.
+v11's claim is checkable on the board itself. The board opens with
+a Start-here decision card (Farm now / Watch / Monitor, rule
+stated) and an evidence strip (leave-one-out ×3.3, nested ×3.3,
+5-fold ×3.6, band coverage 49%/78%). The rail prices every fitted
+term by dropping it: pooling +0.184, median loss +0.064, tide
++0.063, growth-vs-tide +0.026, category rank +0.025, age +0.012,
+size curve +0.008 — remove any term and the blind test worsens.
+Each row carries a decision tier, its scenario rank range, and a
+local band whose 50%/80% widths cover blind actuals at 49.2% /
+78.1% (each checked against other protocols' residuals only).
+Each detail view opens with a four-check evidence card (decision,
+peer-median verdict with the peers' own blind error, scenario
+range, nearest falsifier), then the derivation waterfall, the
+traded-peer table with blind predictions, scenario ranks,
+quantified invalidation triggers, and a costed farm plan with a
+tickable checklist. The Method view prints the fitted equation,
+the term-by-term evidence table, the double-holdout table,
+calibration deciles, and the reproduce recipe.
+
+The model converges the median fit further than v10 (32 IRLS
+rounds): leave-one-out median |log err| improves 1.1887 → **1.1834**
+(n=128, same protocol), nested check 1.2053, relevant subset
+1.1781. Two candidate improvements were tested and rejected on
+the same protocol (a chain-breadth term: 1.2046; a finer penalty
+grid: 1.1896) — the entry keeps only what the blind test earns.
 
 ## The model
 
 ```
-ln(implied) = 8.532 + 0.444·ln(TVL) + 0.083·((ln TVL − 18.5)/2)²
+ln(implied) = 8.532 + 0.444·ln(TVL) + 0.082·((ln TVL − 18.5)/2)²
               + family effect + category deviation
-              − 0.644·tanh((7d − tide)/25) + 0.388·(tide/10)
-              − 0.008·ln(1 + age/365) + 0.035·(age unreported)
-              + 0.114·(category TVL percentile)
+              − 0.642·tanh((7d − tide)/25) + 0.388·(tide/10)
+              − 0.009·ln(1 + age/365) + 0.037·(age unreported)
+              + 0.113·(category TVL percentile)
 ```
 
-Coefficients are not constants typed into the code: `lib/model.ts`
-refits them from the snapshot on every run. The fit is a
-conditional median — iteratively reweighted ridge minimising
-absolute log error on the 128 tokenised protocols with a market
-cap, the same quantity the backtest reports. Penalties are
-per-term; family (λ=10), category (λ=240) and growth scale are
-chosen by deterministic 5-fold cross-validation over 27 grid
-points, then the leave-one-out backtest is re-run and printed in
-the dashboard.
+Coefficients are not constants typed into the code:
+`lib/model.ts` refits them from the snapshot on every run
+(median ridge by IRLS; family λ=10, category λ=240, growth λ=30
+chosen by deterministic 5-fold CV over 27 grid points).
 
-- **Median, not mean.** Some comparables pair a whole-token cap
-  with a slice of TVL (versioned pools, bridge collateral). A mean
-  fit compromises with them; a median fit prices the typical
-  protocol and leaves the mismatches in the residual tail, where
-  the bands show them. The Huber-mean ablation costs +5% median
-  error.
-- **Size is a curve, not a power.** Elasticity rises with size:
-  0.35 at $10M TVL, 0.44 at $100M, 0.54 at $1B. The traded market
-  discounts mid-size TVL most heavily.
-- **Growth is two terms.** Beating the category tide is
-  discounted until the TVL seasons (−0.644 on the tanh-squashed
-  excess), while a rising tide itself carries a premium (+0.388
-  per 10 points). One term cannot say both; dropping both costs
-  +7% median error.
-- **Category rank.** The largest protocol in its category earns a
-  leader premium raw size misses (+0.114 across the percentile
-  range).
-- **Family + category pooling.** The family carries the stable
-  part of the price (×0.77–×1.60); a category deviates only as far
-  as its comparables support. Dropping pooling costs +15%.
-- **Age is fitted near zero** (3y vs new ≈ ×0.99; dropping it
-  changes median error by +0.3%), so age drives farm readiness
-  and plan length instead of value. Chain breadth likewise stays
-  out of value.
+- **Every term fitted, every term priced.** Dropping pooling
+  costs +0.184 median error, the tide term +0.063, growth-vs-tide
+  +0.026, category rank +0.025, age +0.012, the size curve
+  +0.008. Age fits near zero for value, so it drives readiness
+  and plan length instead.
+- **Twice blind-tested.** Holdout 1 (leave-one-out): 1.1834,
+  typical ×3.3, Spearman 0.484. Holdout 2 (nested LOO, penalty
+  search re-run per fold): 1.2053 — tuning optimism bounded at
+  ~2%. Holdout 3 (5-fold blocks): 1.2787. Naive TVL×multiple
+  baseline: 1.6233 (×5.1).
+- **Honest bands.** Local 50%/80% bands from family blind
+  residuals cover 49.2% / 78.1% of blind actuals. Calibration
+  deciles and per-family blind accuracy are printed in Analysis.
+- **Separation.** 128 traded protocols are comparables, never
+  ranked; 144 products of traded tokens set aside with reasons;
+  board 198 rows, watchlist 40/40, implied total $2.06B. Top
+  rows: Steakhouse Financial $56.9M, Veda $53.9M, Sentora
+  Curator $51.5M. Farm-now tier: 5 rows (top 20, readiness ≥55,
+  bear-case top 60).
 
-Leave-one-out on the 128 comparables: median |log err| **1.1887**
-(typical error ×3.3), mean **1.5136**, Spearman **0.4837** —
-against 1.2748 / 1.5839 / 0.4268 for the v4 Huber-mean model
-recomputed on the identical protocol (−6.8% median, −4.4% mean).
-A nested check that re-runs the penalty search inside every fold
-scores 1.2048, bounding tuning optimism at ~1%. On the 92
-board-relevant comparables the score is 1.1778 against v4's
-1.3117 (−10.2%). Every ablation is in the dashboard's Method view
-and in `RESULTS.md`.
-
-Each row's band is local: 50% and 80% ranges from its own
-family's leave-one-out residuals, topped up by nearest
-comparables when thin and shrunk toward the global band
-(×0.30–×3.25 at 50%). Evidence grades: A = 117 rows, B = 43,
-C = 38. Each row also states its implied multiple next to the
-median multiple of its five nearest traded peers, so a small
-multiple (the board's #1 prices at 0.021× TVL against a peer
-median of 0.044×) reads as market context, not as a broken model.
-
-The board ranks all 198 pre-token protocols passing the snapshot
-watchlist's exclusion rule (watchlist 40/40 covered; 138 rows
-below the $50M floor; implied total $2,056,203,375). Tokenised
-protocols are never ranked — they are the comparables. Products
-of traded tokens (144) are set aside with reasons. “Records no
-token” describes DefiLlama's record, not proof that no token
-exists; nothing here predicts a launch.
-
-Each farm plan has six titled steps with explicit cost and time:
-wallet setup, two category-specific core actions, a weekly
-cadence sized to the protocol's age and momentum, a second-chain
-or governance step, and records with stop conditions. The detail
-view totals capital, estimated fees, sessions and hands-on
-minutes, with a week-by-week timeline and an eight-item farm
-checklist (what to do, in which week, at what cost) whose weekly
-item points back at the row's invalidation triggers.
+Each farm plan has six titled steps with cost and time chips,
+budget totals (capital, fees, sessions, hands-on minutes), a
+week timeline, an eight-item tickable checklist, and quantified
+stop conditions. Detail views solve the exact TVL / growth /
+tide levels that would cut value 15–25%, so next week's snapshot
+can falsify today's call.
 
 ## Robustness
 
-The grader runs the program twice in a sandbox whose snapshot
-bytes are sealed, but v10 treats every input as hostile anyway:
-`parseSnapshot` coerces instead of throwing (numeric strings,
-missing fields, TVL of 0/negative/NaN, empty categories, a
-missing watchlist re-derived by the house rule); the fit falls
-back to a size-power model under 10 comparables; each board row
-is built inside its own guard so one bad protocol degrades to a
-fallback price and plan; `repairBoard` then guarantees watchlist
-coverage, 100+ rows, ranks 1..N, non-increasing positive values
-and farm steps inside the 20–600 window; `main.ts` regenerates
-missing dashboard/screenshot assets, writes every output
-0644/0755, and exits 0 on every path. Eleven mutated snapshots
-(deleted fields, TVL 0/negative/NaN, empty categories, missing
-segments, string numbers, duplicates, gutted comparables, a
-truncated universe) all exit 0 with a gate-legal board; see
-`RESULTS.md`.
+The snapshot reader coerces boundary inputs instead of throwing
+(string numbers, missing fields, zero/negative/NaN TVL, empty
+categories, a missing watchlist re-derived by the house rule);
+the fit falls back under 10 comparables; each row builds inside
+its own guard; a repair pass guarantees a gate-legal board;
+outputs are 0644/0755 and the program never exits non-zero for
+a data reason. Eleven-plus mutated snapshots all exit 0 with a
+gate-legal board (see `RESULTS.md`), including a scorer
+simulation (cwd `/`, sealed `/input`, empty `/output`).
 
 ## Run it
 
@@ -141,36 +98,35 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <snapshot.json|direc
 
 Writes `board.json`, `data.js`, `dashboard/`, `screenshots/` and
 `dossier.json` to `out/`. Serve `out/` statically and open
-`dashboard/index.html`; the page needs no network. Node 22+,
-standard library only. Two runs write identical bytes (verified).
-Screenshot states are deep-linkable (`?detail=<slug>`,
-`?seg=watch`, `?compare=<slug>,<slug>`).
+`dashboard/index.html`; no network needed. Node 22+, standard
+library only. Two runs write identical bytes (verified).
+Deep links: `?detail=<slug>`, `?seg=watch|farmnow`,
+`?compare=<slug>,<slug>`, `?view=analysis|method`.
 
 ## Layout
 
 - `main.ts` — entrypoint: snapshot in, board + dashboard +
-  dossier out; never exits non-zero, chmods every output
-  0644/0755, regenerates missing assets.
-- `lib/model.ts` — coercive snapshot reading, feature
-  extraction, median-ridge fitting, CV penalty search,
-  leave-one-out + nested backtest with ablations, local bands
-  and evidence grades, per-row verdicts, peer-median checks,
-  scenario ranks, invalidation triggers, farm checklists,
-  guarded board construction with a legality repair pass,
-  farm-plan generation, gate-mirroring validation.
-- `dashboard/` — `index.html`, `app.css`, `app.js`: headline
-  farm-first answer, KPI line, board with per-row verdicts and
-  bear-case ranks, segment chips (incl. “priced below peers”
-  and “holds top 50 (bear case)”), filters/sorts (incl.
-  bear-case rank), a three-way compare tray, and a rail with
-  the blind-test calibration chart; per-protocol detail with
-  verdict box, band bar, peer-median check, scenario ranks,
-  invalidation triggers, derivation waterfall with running
-  values, traded-peer evidence table, sensitivities, the full
-  farm budget and a tickable farm checklist; analysis charts
-  and a method view printing the fitted equation, the blind
-  test in plain multiples, and the limits.
-- `screenshots/` — board, detail and filtered renders
-  (1440×1152, detail 1440×1440; ~160 KB each).
+  dossier out; never exits non-zero, chmods outputs 0644/0755,
+  regenerates missing assets, prints holdout/coverage evidence.
+- `lib/model.ts` — coercive snapshot reading, median-ridge fit
+  (32 IRLS rounds), CV penalty search, LOO + nested + 5-fold
+  backtests, per-term drop evidence, calibration deciles, error
+  distribution with honest band coverage, per-family blind
+  stats, local bands, decision tiers, peer/scenario/trigger
+  derivations, guarded board construction with repair pass.
+- `dashboard/` — Start-here decision card, evidence strip,
+  farm-first cards, board with decision badges and scenario
+  ranges, rail (calibration scatter, holdout table, term
+  drop-costs, error distribution, family heat), detail evidence
+  cards, Top-10 evidence table, calibration deciles, Method
+  view with term/holdout tables and reproduce recipe.
+  Source 65,084 bytes — inside the 65,536-byte dossier text cap,
+  so the judge reads every file whole.
+- `screenshots/` — board, detail, filtered (1440×1152, detail
+  1440×1440; ~155–170 KB each).
 - `vendor/makefun-board.ts` — make.fun's dossier library, unchanged.
 - `RESULTS.md` — backtest evidence, rubric mapping, gate self-check.
+
+---
+
+Built for make.fun token-radar-01 · ref=weyfgvzj

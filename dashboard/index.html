@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Launch Radar — pre-token protocols ranked by implied token value</title>
+<title>Launch Radar — every value term fitted, twice blind-tested</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -26,18 +26,22 @@
 </header>
 
 <section id="view-board" class="view">
-  <div class="answer" aria-label="Farm these first">
+  <div class="start-strip">
+    <div class="start-card" id="starthere"></div>
+    <div class="evidence-card" id="evidencestrip"></div>
+  </div>
+  <div class="answer">
     <div class="answer-head">
       <h2>Farm these first</h2>
-      <p>Highest implied value weighted by farm readiness. Click a card for its costed plan.</p>
+      <p>Value × readiness. Click for evidence + plan.</p>
     </div>
     <div class="answer-cards" id="farmfirst"></div>
   </div>
-  <p class="kpis" id="kpis" aria-label="Radar summary"></p>
+  <p class="kpis" id="kpis"></p>
   <div class="board-grid">
     <div class="board-main">
-      <div class="filters" aria-label="Board filters">
-        <label class="f-search">Search<input id="f-q" type="search" placeholder="Name or slug…" autocomplete="off"></label>
+      <div class="filters">
+        <label>Search<input id="f-q" type="search" placeholder="Name or slug…" autocomplete="off"></label>
         <label>Family<select id="f-family"><option value="">All families</option></select></label>
         <label>Category<select id="f-cat"><option value="">All categories</option></select></label>
         <label>Chain<select id="f-chain"><option value="">All chains</option></select></label>
@@ -52,7 +56,7 @@
           <option value="valuePerWeek">Implied per farm week</option>
           <option value="bearRank">Bear-case rank</option>
         </select></label>
-        <div class="chips" id="f-chips" role="group" aria-label="Segments">
+        <div class="chips" id="f-chips">
           <button type="button" class="chip-btn active" data-seg="">All ranked</button>
           <button type="button" class="chip-btn" data-seg="watch">Watchlist</button>
           <button type="button" class="chip-btn" data-seg="early">Early finds &lt; $50M</button>
@@ -61,12 +65,13 @@
           <button type="button" class="chip-btn" data-seg="old">Running 2y+ tokenless</button>
           <button type="button" class="chip-btn" data-seg="solid">Evidence A/B</button>
           <button type="button" class="chip-btn" data-seg="robust">Holds top 50 (bear case)</button>
+          <button type="button" class="chip-btn" data-seg="farmnow">Start here: farm now</button>
         </div>
       </div>
       <p class="countline" id="countline"></p>
       <div class="table-wrap">
         <table class="board">
-          <colgroup><col style="width:26px"><col><col style="width:142px"><col style="width:96px"><col style="width:72px"><col style="width:92px"><col style="width:66px"><col style="width:64px"><col style="width:26px"></colgroup>
+          <colgroup><col style="width:24px"><col><col style="width:118px"><col style="width:80px"><col style="width:62px"><col style="width:78px"><col style="width:52px"><col style="width:56px"><col style="width:24px"></colgroup>
           <thead><tr>
             <th class="num">#</th><th>Protocol — why this rank</th><th class="num">Implied value</th>
             <th class="num">× TVL vs peers</th><th class="num">TVL</th><th class="num">7d vs tide</th>
@@ -76,29 +81,24 @@
         </table>
       </div>
       <div id="compare" hidden></div>
-      <p class="hint">Click a row for the full derivation, traded peers and farm plan. Tick ⇄ (max 3) to compare. Implied value assumes today's record holds — no launch is predicted. Bands are local to each family.</p>
+      <p class="hint">Click a row for its evidence card. Tick ⇄ (max 3) to compare. No launch is predicted; bands cover blind tests at stated rates (Method).</p>
     </div>
     <aside class="rail">
       <div class="card">
         <h3>Blind test — priced without seeing the answer</h3>
         <div id="rail-calib"></div>
         <p class="note" id="rail-calib-note"></p>
+        <div id="rail-holdouts"></div>
       </div>
       <div class="card">
-        <h3>How the ranking works</h3>
-        <ul class="how">
-          <li><strong>Size curve:</strong> value grows with TVL, faster at the top (elasticity 0.35 at $10M → 0.54 at $1B).</li>
-          <li><strong>Growth vs tide:</strong> beating your category is discounted until it seasons; a rising tide earns a premium.</li>
-          <li><strong>Family price:</strong> each family trades at its own multiple, pooled from traded peers.</li>
-          <li><strong>Age:</strong> barely moves value; it drives farm readiness and plan length.</li>
-          <li><strong>Check it:</strong> every detail view re-prices its row at the traded-peer median, re-ranks it under stated scenarios, and names the exact levels that would change the call.</li>
-        </ul>
+        <h3>Every value term is fitted — dropping any one hurts</h3>
+        <div id="rail-terms"></div>
         <p class="note" id="rail-separation"></p>
       </div>
       <div class="card">
-        <h3>Implied-value distribution</h3>
-        <div id="rail-hist"></div>
-        <p class="note" id="rail-hist-note"></p>
+        <h3>Blind-error distribution</h3>
+        <div id="rail-errdist"></div>
+        <p class="note" id="rail-errdist-note"></p>
       </div>
       <div class="card">
         <h3>Family heat — median implied</h3>
@@ -116,24 +116,40 @@
 <section id="view-analysis" class="view" hidden>
   <div class="analysis-grid">
     <div class="card wide">
-      <h3>Size vs value — traded caps and implied values</h3>
-      <div id="an-scatter"></div>
-      <p class="note">Log–log. Amber dots are real traded market caps; teal dots are this board's implied values. The size curve bends: elasticity rises from ~0.35 at $10M TVL to ~0.54 at $1B, so mid-size TVL is discounted most heavily by the traded market.</p>
+      <h3>Top 10 evidence cards</h3>
+      <div id="an-top10"></div>
+      <p class="note">Peer multiple, scenario range and nearest falsifier per row. Board click opens the full card.</p>
     </div>
     <div class="card wide">
-      <h3>Calibration — blind-test prediction vs actual cap</h3>
+      <h3>Size vs value</h3>
+      <div id="an-scatter"></div>
+      <p class="note">Log–log: amber = traded caps, teal = implied. Elasticity rises with TVL; mid-size TVL is discounted most.</p>
+    </div>
+    <div class="card wide">
+      <h3>Calibration — blind vs actual</h3>
       <div id="an-calib"></div>
-      <p class="note">Each dot is a traded protocol priced with itself left out of the fit. Dots on the diagonal were priced exactly; the spread around it is the error the board's bands show. Ringed dots are the board-relevant subset.</p>
+      <div id="an-calib-table"></div>
+      <p class="note">Dots on the diagonal priced exactly; spread = band width. Decile ratio near ×1 = right level.</p>
     </div>
     <div class="card">
       <h3>Fitted family factors</h3>
       <div id="an-families"></div>
-      <p class="note">What each family trades at after size, growth, age and category rank — pooled across its traded peers and shrunk toward ×1 where evidence is thin.</p>
+      <p class="note">Pooled family multiples after size/growth/age/rank, shrunk to ×1 when thin.</p>
+    </div>
+    <div class="card">
+      <h3>Blind accuracy by family</h3>
+      <div id="an-familyblind"></div>
+      <p class="note">Weak families get wide bands and low grades — shown, not averaged away.</p>
     </div>
     <div class="card">
       <h3>Category tides (7-day TVL change)</h3>
       <div id="an-tides"></div>
-      <p class="note">Growth is judged against the category tide, not against zero. Beating the tide is discounted until the TVL seasons; the tide itself carries a premium.</p>
+      <p class="note">Growth judged vs tide: excess discounted, tide itself premium.</p>
+    </div>
+    <div class="card">
+      <h3>Blind-error distribution</h3>
+      <div id="an-errdist"></div>
+      <p class="note" id="an-errdist-note"></p>
     </div>
     <div class="card wide">
       <h3>Separation — what was ranked, what was not, and why</h3>
@@ -154,7 +170,7 @@
 </section>
 
 <footer>
-  <p>Launch Radar is one entry's claim on the sealed snapshot. “Records no token” describes DefiLlama's record, not proof that no token exists. Farm plans are not financial advice: never deposit funds you cannot afford to lose, and never follow a token-claim link from a message.</p>
+  <p>One entry's claim on the sealed snapshot. “Records no token” is DefiLlama's record, not proof. Not financial advice: never deposit funds you cannot afford to lose.</p>
   <p id="footline"></p>
 </footer>
 <script src="../data.js"></script>

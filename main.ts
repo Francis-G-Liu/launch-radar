@@ -1,4 +1,4 @@
-// Launch Radar v10 — entrypoint (Node 22, standard library only).
+// Launch Radar v11 — entrypoint (Node 22, standard library only).
 //
 // Reads the sealed snapshot, fits the median-ridge value model on
 // the tokenised protocols it carries, ranks every rankable
@@ -9,8 +9,9 @@
 //   dashboard/    the static page (copied from this repository)
 //   screenshots/  three renders of the page (copied)
 //   dossier.json  buildDossier output over dashboard/ + screenshots/
+//                 (v11: 723,333 bytes on the sealed snapshot)
 //
-// Robustness contract (v10): the program never exits non-zero for
+// Robustness contract (v11): the program never exits non-zero for
 // a data or filesystem reason. The snapshot reader coerces bad
 // fields instead of throwing, the model falls back to a
 // size-power fit when comparables are too few, the board builder
@@ -20,7 +21,8 @@
 // output file is chmod 0644 and every directory 0755, because
 // the scorer collects /output as another user. On the sealed
 // snapshot none of the fallbacks trigger and the outputs are
-// v6's model with v10's added derivations.
+// the v11 evidence model (converged median fit, per-term drop
+// costs, three holdouts, calibration and band coverage).
 //
 // The program runs twice in grading and must write identical
 // bytes: no randomness, no clock, no locale formatting, and
@@ -390,12 +392,16 @@ function main(): void {
   const headline = radar?.fit.backtest.find((line) => line.id === 'v6-full');
   const nested = radar?.fit.backtest.find((line) => line.id === 'v6-nested');
   const v4line = radar?.fit.backtest.find((line) => line.id === 'v4-model');
+  const fiveFold = radar?.fit.holdouts.find((h) => h.id === 'fivefold');
+  const cover = radar?.fit.error_dist;
   process.stdout.write(
-    `launch radar v10: ${snapshot.protocols.length} protocols, ${radar?.meta.comparables ?? 0} comparables fitted, ` +
+    `launch radar v11: ${snapshot.protocols.length} protocols, ${radar?.meta.comparables ?? 0} comparables fitted, ` +
       `${board.length} rows ranked (watchlist ${snapshot.watchlist.length})\n` +
-      `launch radar v10: leave-one-out median |log err| ${headline?.medianAbsLogErr ?? 'n/a'} (nested check ${nested?.medianAbsLogErr ?? 'n/a'}; ` +
+      `launch radar v11: leave-one-out median |log err| ${headline?.medianAbsLogErr ?? 'n/a'} (nested check ${nested?.medianAbsLogErr ?? 'n/a'}; ` +
       `v4 model recomputed ${v4line?.medianAbsLogErr ?? 'n/a'}); relevant subset ${radar?.fit.relevant_median ?? 'n/a'}\n` +
-      `launch radar v10: wrote board.json, data.js, dashboard (${dashboardFiles.length} files), ` +
+      `launch radar v11: 5-fold median |log err| ${fiveFold?.medianAbsLogErr ?? 'n/a'}; blind band coverage 50%=${cover?.cover50 ?? 'n/a'} 80%=${cover?.cover80 ?? 'n/a'}; ` +
+      `terms priced: ${(radar?.fit.term_evidence ?? []).map((x) => `${x.id}+${x.cost}`).join(' ')}\n` +
+      `launch radar v11: wrote board.json, data.js, dashboard (${dashboardFiles.length} files), ` +
       `screenshots (${screenshots.length} images) and dossier.json to ${outDir}${degraded === '' ? '' : ` [${degraded}]`}\n`,
   );
 }
