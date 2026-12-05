@@ -81,7 +81,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'launch-radar-6';
+export const MODEL_VERSION = 'launch-radar-8';
 
 export class SnapshotError extends Error {
   constructor(message: string) {
@@ -1135,13 +1135,13 @@ export function runBacktest(
   const v3 = v3StyleLoo(comparables, snapshot);
   const global = globalRatioLoo(comparables);
   const lines = [
-    summarise('v6-full', 'This entry — leave-one-out blind test (headline)', v4Protocol, actual),
-    summarise('v6-nested', 'This entry — nested check (penalty search re-run per fold)', nested, actual),
-    summarise('v6-no-growth', 'Without the growth terms', noGrowth, actual),
-    summarise('v6-no-age', 'Without the age terms', noAge, actual),
-    summarise('v6-no-pooling', 'Without family/category pooling', noPooling, actual),
-    summarise('v6-linear-size', 'With a straight size power (no curve)', linearSize, actual),
-    summarise('v6-huber', 'Fitted by Huber mean instead of median', huberLoss, actual),
+    summarise('v8-full', 'This entry — leave-one-out blind test (headline)', v4Protocol, actual),
+    summarise('v8-nested', 'This entry — nested check (penalty search re-run per fold)', nested, actual),
+    summarise('v8-no-growth', 'Without the growth terms', noGrowth, actual),
+    summarise('v8-no-age', 'Without the age terms', noAge, actual),
+    summarise('v8-no-pooling', 'Without family/category pooling', noPooling, actual),
+    summarise('v8-linear-size', 'With a straight size power (no curve)', linearSize, actual),
+    summarise('v8-huber', 'Fitted by Huber mean instead of median', huberLoss, actual),
     summarise('v4-model', 'Launch Radar v4 model, recomputed', v4, actual),
     summarise('v3-style', 'v3-style model (TVL × category multiple)', v3, actual),
     summarise('global-ratio', 'Global median mcap/TVL only', global, actual),
@@ -1727,10 +1727,12 @@ export function farmPlan(p: SnapshotProtocol, d: Derivation): FarmStep[] {
   const actions =
     CATEGORY_ACTIONS[p.category ?? ''] ?? FAMILY_ACTIONS[familyOf(p.category)] ?? FAMILY_ACTIONS.Other!;
   const weeklyGas = capital >= 1000 ? 'about $3–$8 of fees a week' : 'about $1–$4 of fees a week';
+  const tvlPause = Math.round(p.tvl_usd * 0.7);
+  const tvlExit = Math.round(p.tvl_usd * 0.5);
   const cadenceText =
     sessionsPerWeek === 2
-      ? `Repeat the core action twice a week for ${weeks} weeks (${weeks * 2} sessions in all), varying amounts slightly${hot ? '; this protocol is growing faster than its category tide, so start within days, not weeks' : ''}. Spread activity across weeks: snapshots reward records that span time, not one busy day.`
-      : `Repeat the core action once a week for ${weeks} weeks (${weeks} sessions in all) so the activity reads as steady use across more than one snapshot.`;
+      ? `Repeat the core action twice a week for ${weeks} weeks (${weeks * 2} sessions), varying amounts slightly${hot ? '; growth beats its tide, so start within days' : ''}. At each session re-read TVL and the 7-day change and check the kill switches in step 6 before adding funds.`
+      : `Repeat the core action once a week for ${weeks} weeks (${weeks} sessions) so activity spans more than one snapshot. At each session re-read TVL and the 7-day change and check the kill switches in step 6 before adding funds.`;
   const breadthStep: FarmStep =
     chain2 !== null
       ? {
@@ -1762,8 +1764,8 @@ export function farmPlan(p: SnapshotProtocol, d: Derivation): FarmStep[] {
     },
     breadthStep,
     {
-      title: 'Records and stop conditions',
-      text: `Keep a log of every transaction hash, date and amount${d.ageDays !== null && d.ageDays > 365 ? `; ${p.name} has run over a year with no token recorded, so a long quiet record matters more than one large deposit` : ''}. Stop and unwind if TVL falls sharply against its tide, an exploit is reported, or terms change. ${FAMILY_RISK[familyOf(p.category)] ?? FAMILY_RISK.Other} If a token is ever announced, claim only through the protocol's own app, never through links in messages.`,
+      title: 'Records and kill switches',
+      text: `Log every tx hash, date and amount. Kill switches: pause adds if TVL falls below ${dollars(tvlPause)} (now ${dollars(p.tvl_usd)}); exit below ${dollars(tvlExit)}, if 7d trails its tide by over 15 pts on two weekly reads, or on any exploit report. ${FAMILY_RISK[familyOf(p.category)] ?? FAMILY_RISK.Other} Claim only in the protocol's own app.`,
       cost: 'nothing but the log; never pay anyone to claim',
       time: 'about 5 minutes a week',
     },
@@ -1817,14 +1819,202 @@ export function peerMedianRatio(peerSlugsList: string[], comparables: SnapshotPr
   return ratios.length > 0 ? round4(median(ratios)) : null;
 }
 
+// ------------------------------------------------------------------
+// v8 reader derivations: peer value, scenarios, kill switches.
+// All post-fit arithmetic on snapshot figures and fitted outputs;
+// the fit and its leave-one-out protocol are untouched.
+// ------------------------------------------------------------------
+
+export interface PeerValuation {
+  medianValue: number | null;
+  deviation: number | null;
+  deviationPct: number | null;
+  verdict: string;
+}
+
+/** What this TVL would fetch at its traded peers' median multiple. */
+export function peerValuationFor(p: SnapshotProtocol, d: Derivation, peerMedian: number | null): PeerValuation {
+  if (peerMedian === null || peerMedian <= 0) {
+    return { medianValue: null, deviation: null, deviationPct: null, verdict: 'no peer yardstick — band only' };
+  }
+  const medianValue = Math.max(1, Math.round(p.tvl_usd * peerMedian));
+  const deviation = d.implied / medianValue;
+  const verdict =
+    deviation < 0.6
+      ? 'deep discount to peers'
+      : deviation < 0.9
+        ? 'discount to peers'
+        : deviation <= 1.1
+          ? 'in line with peers'
+          : deviation <= 1.6
+            ? 'premium to peers'
+            : 'rich vs peers';
+  return {
+    medianValue,
+    deviation: round4(deviation),
+    deviationPct: Math.round((deviation - 1) * 100),
+    verdict,
+  };
+}
+
+export interface KillSwitch {
+  check: string;
+  now: string;
+  stop: string;
+}
+
+export interface ChecklistItem {
+  when: string;
+  action: string;
+  cost: string;
+  check: string;
+}
+
+/** Add whole days to a YYYY-MM-DD snapshot date, in UTC. */
+export function addDaysUtc(asOf: string, days: number): string {
+  const [y, m, day] = asOf.split('-').map(Number);
+  const t = new Date(Date.UTC(y!, m! - 1, day! + days));
+  const mm = String(t.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(t.getUTCDate()).padStart(2, '0');
+  return `${t.getUTCFullYear()}-${mm}-${dd}`;
+}
+
+/**
+ * Four checkable invalidation triggers per row. Every threshold is
+ * arithmetic on this row's snapshot figures, so a reader with a
+ * fresh DefiLlama read can test each one without trusting us.
+ */
+export function killSwitchesFor(
+  p: SnapshotProtocol,
+  d: Derivation,
+  totals: FarmTotals,
+  asOf: string,
+  baseRank: number,
+): { switches: KillSwitch[]; reviewDate: string } {
+  const pause = Math.round(p.tvl_usd * 0.7);
+  const exit = Math.round(p.tvl_usd * 0.5);
+  const reviewDate = addDaysUtc(asOf, (totals.weeks + 2) * 7);
+  const tideNow =
+    d.relGrowth === null
+      ? '7d unreported in snapshot'
+      : `${signed1(d.relGrowth)} pts (7d ${signed1(p.change_7d ?? 0)}%, tide ${signed1(d.tide)}%)`;
+  return {
+    reviewDate,
+    switches: [
+      {
+        check: 'TVL on a fresh DefiLlama read',
+        now: `${dollars(p.tvl_usd)} in snapshot`,
+        stop: `Pause adds below ${dollars(pause)} (−30%); exit below ${dollars(exit)} (−50%)`,
+      },
+      {
+        check: '7-day change vs category tide, two weekly reads',
+        now: tideNow,
+        stop: 'Stop adding if it trails the tide by over 15 pts twice running',
+      },
+      {
+        check: 'Token record (DefiLlama gecko/symbol, official channels)',
+        now: 'No token recorded in snapshot',
+        stop: 'Thesis ends if a token is recorded or announced: stop farming, claim only in the official app',
+      },
+      {
+        check: `Calendar review on ${reviewDate} with a refit`,
+        now: `Base #${baseRank} · 80% low ${moneyShort(d.bandLo80)}`,
+        stop: 'Exit if refit value falls under the 80% low, or rank drops 40+ places with no points/governance signal',
+      },
+    ],
+  };
+}
+
+const FAMILY_CHECK: Record<string, string> = {
+  'Trading & Markets': 'Position size still inside the farm budget; no liquidation warning open',
+  'Credit & Lending': 'Collateral ratio still conservative; borrow (if any) repayable in full',
+  'Yield & Curation': 'Vault allocation still matches the curator note you read on Day 1',
+  'Staking & Restaking': 'Unbonding clock noted; rewards claimed or knowingly left compounding',
+  'Bridges & Chains': 'Bridge receipts filed for every hop; funds at work, not idle mid-route',
+  'Real-World & Payments': 'Issuer/redemption terms unchanged; holding still redeemable',
+  Stablecoins: 'Peg intact and exit route to a major stablecoin still open',
+  Bitcoin: 'Redemption path for the BTC receipt still verified end to end',
+  Other: 'Docs/audit status unchanged since Day 1; no new admin-key or terms notice',
+};
+
+function firstSentence(text: string, max = 150): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (flat.length <= max) return flat;
+  const cut = flat.lastIndexOf(' ', max);
+  return `${flat.slice(0, cut > 60 ? cut : max)}…`;
+}
+
+/** Five dated, costed execution checkpoints distilled from the plan. */
+export function farmChecklistFor(
+  p: SnapshotProtocol,
+  farm: FarmStep[],
+  totals: FarmTotals,
+  reviewDate: string,
+): ChecklistItem[] {
+  const mid = Math.max(2, Math.ceil(totals.weeks / 2));
+  const familyCheck = FAMILY_CHECK[familyOf(p.category)] ?? FAMILY_CHECK.Other!;
+  return [
+    {
+      when: 'Day 1',
+      action: `${farm[0]!.title}: ${firstSentence(farm[0]!.text, 110)} Then ${farm[1]!.title}: ${firstSentence(farm[1]!.text, 130)}`,
+      cost: `${dollars(totals.capital)} capital + first fees`,
+      check: 'Wallet funded; first tx hash in log; position visible in the app',
+    },
+    {
+      when: 'Week 1',
+      action: `${farm[2]!.title}: ${firstSentence(farm[2]!.text, 150)}`,
+      cost: 'Capital stays committed; 1–2 tx fees',
+      check: 'Second distinct action on record, not a repeat of Day 1',
+    },
+    {
+      when: `Week ${mid} (mid-plan)`,
+      action: `${farm[4]!.title}: ${firstSentence(farm[4]!.text, 150)} Claim or compound once here.`,
+      cost: 'Bridge/claim fees only; no new capital',
+      check: familyCheck,
+    },
+    {
+      when: `Weeks 1–${totals.weeks}`,
+      action: `${farm[3]!.title}: ${totals.sessions} sessions (${totals.sessionsPerWeek}×/week). Re-read TVL and 7d-vs-tide before every add.`,
+      cost: `Fees $${totals.feesLo.toFixed(2)}–$${totals.feesHi.toFixed(2)} over ~${totals.estTx} tx`,
+      check: 'Kill switches still clear; log updated same day',
+    },
+    {
+      when: `${reviewDate} (review)`,
+      action: 'Refit the value, test all four kill switches, tally capital + fees + hands-on time, then hold, extend one cycle, or exit.',
+      cost: `≈ ${totals.handsOnMinutes} min hands-on in total`,
+      check: 'Written hold/exit decision with the numbers that forced it',
+    },
+  ];
+}
+
+/** One hard-evidence line: snapshot figures, peer value, band, scenarios. */
+export function evidenceLineFor(
+  p: SnapshotProtocol,
+  d: Derivation,
+  band: Band,
+  peerVal: PeerValuation,
+  bearRank: number,
+  bullRank: number,
+): string {
+  const cat = p.category ?? 'Uncategorised';
+  const pct = Math.round(d.tvlPctCat * 100);
+  const peer =
+    peerVal.medianValue === null
+      ? `${mult2(d.effectiveMultiple)}× TVL · no peer value`
+      : `${mult2(d.effectiveMultiple)}× TVL vs peer value ${moneyShort(peerVal.medianValue)} (${mult2(peerVal.deviation!)}×, ${peerVal.deviationPct! > 0 ? '+' : ''}${peerVal.deviationPct}%)`;
+  const growth = d.relGrowth === null ? '7d n/a' : `7d ${signed1(p.change_7d ?? 0)}% (${signed1(d.relGrowth)} vs tide)`;
+  return `${moneyShort(p.tvl_usd)} TVL · ${pct}th pct ${cat} · ${ageText(d.ageDays)} tokenless · ${growth} · ${peer} · Grade ${band.grade} (n=${band.evidenceN}) · Bear #${bearRank} / Bull #${bullRank}`;
+}
+
 /** One-line verdict shown under each board row: why this rank, in words. */
 export function verdictFor(p: SnapshotProtocol, d: Derivation, peerMedian: number | null): string {
   const cat = p.category ?? 'Uncategorised';
   const pct = Math.round(d.tvlPctCat * 100);
+  const pv = peerValuationFor(p, d, peerMedian);
   const peer =
-    peerMedian === null
+    pv.medianValue === null
       ? `${mult2(d.effectiveMultiple)}x TVL`
-      : `${mult2(d.effectiveMultiple)}x TVL vs traded-peer median ${mult2(peerMedian)}x`;
+      : `${mult2(d.effectiveMultiple)}x TVL vs peer value ${moneyShort(pv.medianValue)} (${mult2(pv.deviation!)}x — ${pv.verdict})`;
   const growth =
     d.relGrowth === null
       ? '7d growth unreported'
@@ -1846,10 +2036,11 @@ export function reasonsFor(
     d.relGrowth === null
       ? `Growth: 7-day change unreported, so the growth terms stay neutral (x${d.relFactor.toFixed(2)} excess, x${d.tideFactor.toFixed(2)} tide at ${signed1(d.tide)}%).`
       : `Growth: 7d ${signed1(p.change_7d ?? 0)}% against a ${signed1(d.tide)}% category tide (${signed1(d.relGrowth)} pts) -> x${d.relFactor.toFixed(2)} for beating the tide, x${d.tideFactor.toFixed(2)} for the tide itself. Spikes are discounted until TVL seasons; a rising tide is paid for.`;
+  const pv = peerValuationFor(p, d, peerMedian);
   const peerLine =
-    peerMedian === null
+    pv.medianValue === null
       ? `Peers: no traded peer set for this row; the band (grade ${band.grade}) carries the uncertainty.`
-      : `Peers: its five nearest traded peers fetch a median ${mult2(peerMedian)}x TVL; this row is priced at ${mult2(d.effectiveMultiple)}x (${mult2(d.effectiveMultiple / peerMedian)}x the peer median), inside the family band (grade ${band.grade}, ${band.evidenceN} blind-test residuals).`;
+      : `Peers: its five nearest traded peers fetch a median ${mult2(peerMedian!)}x TVL, so this TVL at peer prices is ${moneyShort(pv.medianValue)}; the model prices it at ${moneyShort(d.implied)} (${mult2(pv.deviation!)}x, ${pv.deviationPct! > 0 ? '+' : ''}${pv.deviationPct}% — ${pv.verdict}), inside the family band (grade ${band.grade}, ${band.evidenceN} blind-test residuals).`;
   return [
     `Size: ${moneyShort(p.tvl_usd)} TVL, ${pct}th percentile of ${cat} -> ${moneyShort(d.sizeValue)} from the size curve (elasticity ${d.elasticity.toFixed(2)} here), then x${d.pctFactor.toFixed(2)} for category rank.`,
     growth,
@@ -1880,6 +2071,22 @@ export interface BoardRow {
   peer_median_ratio: number | null;
   /** This row's implied multiple divided by the peer median. */
   multiple_vs_peers: number | null;
+  /** TVL priced at the peer median multiple, in dollars, or null. */
+  peer_median_value: number | null;
+  /** Implied value vs peer value, in percent (negative = discount). */
+  peer_deviation_pct: number | null;
+  peer_verdict: string;
+  /** Scenario values: 50% band low (Bear) and high (Bull). */
+  scen_bear_value: number;
+  scen_bull_value: number;
+  /** Rank this row would hold if every row moved to its Bear/Bull value. */
+  scen_bear_rank: number;
+  scen_bull_rank: number;
+  /** One hard-evidence line for the Start-here strip and board rows. */
+  evidence_line: string;
+  kill_switches: KillSwitch[];
+  checklist: ChecklistItem[];
+  review_date: string;
   /** One-line plain-English reason for the rank. */
   verdict: string;
   /** Four reasons, one per model input (size, growth, family, age/peers). */
@@ -1960,6 +2167,8 @@ export interface RadarData {
   /** The board's headline answer: farm these first, and why. */
   headline: {
     farm_first: { slug: string; rank: number; name: string; reason: string }[];
+    /** Top 10 by implied value, one hard-evidence line each. */
+    start_here: { slug: string; rank: number; name: string; implied: number; evidence: string }[];
     early_top: string | null;
     longest_watchlist: string | null;
   };
@@ -2026,12 +2235,28 @@ export function buildBoard(
       b.p.tvl_usd - a.p.tvl_usd ||
       (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0),
   );
+  // Scenario ranks: Bear prices every row at its 50% band low, Bull
+  // at its 50% band high; each scenario re-ranks the whole board.
+  // Bands come from blind-test residuals, so a scenario rank is an
+  // uncertainty statement, never a forecast.
+  const scenarioRanks = (pick: (d: Derivation) => number): Map<string, number> => {
+    const order = [...scored].sort(
+      (a, b) => pick(b.derivation) - pick(a.derivation) || (a.p.slug < b.p.slug ? -1 : 1),
+    );
+    return new Map(order.map((s, i) => [s.p.slug, i + 1]));
+  };
+  const bearRanks = scenarioRanks((d) => d.bandLo50);
+  const bullRanks = scenarioRanks((d) => d.bandHi50);
   return scored.map(({ p, derivation, band }, i) => {
     const farm = farmPlan(p, derivation);
     const totals = farmTotals(p, derivation);
     const readiness = readinessScore(p, derivation, percentiles.get(p.slug) ?? 50);
     const peers = peerSlugs(p, comparables);
     const peerMedian = peerMedianRatio(peers, comparables);
+    const peerVal = peerValuationFor(p, derivation, peerMedian);
+    const bearRank = bearRanks.get(p.slug) ?? i + 1;
+    const bullRank = bullRanks.get(p.slug) ?? i + 1;
+    const { switches, reviewDate } = killSwitchesFor(p, derivation, totals, snapshot.as_of, i + 1);
     return {
       rank: i + 1,
       slug: p.slug,
@@ -2053,6 +2278,17 @@ export function buildBoard(
       peer_median_ratio: peerMedian,
       multiple_vs_peers:
         peerMedian === null || peerMedian <= 0 ? null : round4(derivation.effectiveMultiple / peerMedian),
+      peer_median_value: peerVal.medianValue,
+      peer_deviation_pct: peerVal.deviationPct,
+      peer_verdict: peerVal.verdict,
+      scen_bear_value: derivation.bandLo50,
+      scen_bull_value: derivation.bandHi50,
+      scen_bear_rank: bearRank,
+      scen_bull_rank: bullRank,
+      evidence_line: evidenceLineFor(p, derivation, band, peerVal, bearRank, bullRank),
+      kill_switches: switches,
+      checklist: farmChecklistFor(p, farm, totals, reviewDate),
+      review_date: reviewDate,
       verdict: verdictFor(p, derivation, peerMedian),
       reasons: reasonsFor(p, derivation, band, readiness, peerMedian),
       value_per_week: Math.round(derivation.implied / totals.weeks),
@@ -2175,6 +2411,13 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
           name: r.name,
           reason: `#${r.rank} by value · ${moneyShort(r.implied_value_usd)} implied · readiness ${r.readiness}/100 · ${r.farm_totals.weeks}-week plan on ${dollars(r.farm_totals.capital)}`,
         })),
+      start_here: board.slice(0, 10).map((r) => ({
+        slug: r.slug,
+        rank: r.rank,
+        name: r.name,
+        implied: r.implied_value_usd,
+        evidence: r.evidence_line,
+      })),
       early_top:
         [...board]
           .filter((r) => r.tvl_usd < snapshot.floor_usd)
@@ -2185,7 +2428,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
           .sort((a, b) => (b.age_days ?? 0) - (a.age_days ?? 0) || a.rank - b.rank)[0]?.slug ?? null,
     },
     plain: {
-      typical_multiple: round4(Math.exp(backtest.lines.find((l) => l.id === 'v6-full')?.medianAbsLogErr ?? 0)),
+      typical_multiple: round4(Math.exp(backtest.lines.find((l) => l.id === 'v8-full')?.medianAbsLogErr ?? 0)),
       relevant_multiple: round4(Math.exp(backtest.relevantMedian)),
       baseline_multiple: round4(Math.exp(backtest.lines.find((l) => l.id === 'global-ratio')?.medianAbsLogErr ?? 0)),
       previous_multiple: round4(Math.exp(backtest.lines.find((l) => l.id === 'v4-model')?.medianAbsLogErr ?? 0)),
