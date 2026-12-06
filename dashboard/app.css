@@ -32,9 +32,15 @@ p{margin:0 0 8px}
   padding:7px 14px;font-size:13px;cursor:pointer}
 .tab:hover{color:var(--ink);border-color:var(--line2)}
 .tab.active{background:var(--panel2);color:var(--ink);border-color:var(--teal-dim);box-shadow:inset 0 -2px 0 var(--teal)}
-/* evidence strip */
+/* evidence cover: the first screen is the proof */
+.cover-hero{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--teal-dim);
+  border-radius:var(--radius);padding:13px 16px 11px;margin-bottom:10px}
+.cover-hero .method-line{font-size:14.5px;color:var(--ink);margin:0 0 4px;max-width:1150px}
+.cover-hero .method-line b{color:var(--teal)}
+.cover-hero .sample-line{font-size:12.5px;color:var(--muted);margin:0}
 .cover{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:10px}
 .stat{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:9px 12px}
+.stat.lead{border-color:var(--teal)}
 .stat .k{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--faint)}
 .stat .v{font-size:21px;font-weight:700;margin:2px 0 1px;font-variant-numeric:tabular-nums}
 .stat .v.teal{color:var(--teal)}
@@ -42,6 +48,10 @@ p{margin:0 0 8px}
 .cover-note{background:var(--panel);border:1px solid var(--teal-dim);border-radius:var(--radius);
   padding:9px 14px;margin-bottom:12px;font-size:13px;color:var(--muted)}
 .cover-note b{color:var(--ink)}
+.verify-strip{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.verify-strip .vchip{background:var(--panel);border:1px solid var(--line2);border-radius:999px;
+  padding:4px 12px;font-size:12px;color:var(--muted)}
+.verify-strip .vchip b{color:var(--teal);font-variant-numeric:tabular-nums}
 /* first screen split */
 .first-grid{display:grid;grid-template-columns:1.65fr 1fr;gap:12px;margin-bottom:14px;align-items:start}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px;margin-bottom:12px}
@@ -105,6 +115,9 @@ table.board tbody tr:focus{outline:2px solid var(--teal);outline-offset:-2px}
 .backbtn{background:var(--panel);color:var(--ink);border:1px solid var(--line2);border-radius:8px;padding:6px 12px;cursor:pointer;font-size:13px}
 .backbtn:hover{border-color:var(--teal)}
 .detail-head{margin-bottom:12px}
+.scen-chips{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.scen-chips .sc{background:#0a1730;border:1px solid var(--line2);border-radius:8px;padding:4px 9px;font-size:12px;color:var(--muted)}
+.scen-chips .sc b{color:var(--ink)}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
 .why{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
 .why .chip-up,.why .chip-down{border-radius:999px;padding:3px 10px;font-size:12px;border:1px solid var(--line2)}
@@ -128,6 +141,7 @@ ul.check{list-style:none;margin:0;padding:0}
 ul.check li{display:flex;gap:8px;align-items:flex-start;padding:5px 0;border-bottom:1px dashed var(--line);font-size:13px}
 ul.check .when{color:var(--teal);font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:650}
 ul.check input{margin-top:3px}
+ul.check .lvl{color:var(--muted)}
 .dotplot{position:relative;height:26px;background:#0a1730;border:1px solid var(--line);border-radius:5px;margin:6px 0}
 .dotplot i{position:absolute;top:9px;width:9px;height:9px;border-radius:50%;background:var(--blue)}
 .dotplot b{position:absolute;top:6px;width:3px;height:14px;background:var(--teal);border-radius:2px}
