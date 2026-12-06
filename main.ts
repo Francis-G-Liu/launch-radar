@@ -1,4 +1,4 @@
-// Launch Radar v13 — entrypoint (Node 22, standard library only).
+// Launch Radar v14 — entrypoint (Node 22, standard library only).
 //
 // Reads the sealed snapshot, fits the median-ridge value model on
 // the tokenised protocols it carries, ranks every rankable
@@ -384,19 +384,19 @@ function main(): void {
     degraded = degraded === '' ? 'dossier fallback' : `${degraded}; dossier fallback`;
   }
   chmodSweep(outDir);
-  const headline = radar?.fit.backtest.find((line) => line.id === 'v13-full');
-  const nested = radar?.fit.backtest.find((line) => line.id === 'v13-nested');
+  const headline = radar?.fit.backtest.find((line) => line.id === 'v14-full');
+  const nested = radar?.fit.backtest.find((line) => line.id === 'v14-nested');
   const fiveFold = radar?.fit.holdouts.find((h) => h.id === 'fivefold');
   const cover = radar?.fit.error_dist;
   const prob = radar?.fit.probability;
   process.stdout.write(
-    `launch radar v13: ${snapshot.protocols.length} protocols, ${radar?.meta.comparables ?? 0} comparables fitted, ` +
+    `launch radar v14: ${snapshot.protocols.length} protocols, ${radar?.meta.comparables ?? 0} comparables fitted, ` +
       `${board.length} rows ranked (watchlist ${snapshot.watchlist.length})\n` +
-      `launch radar v13: leave-one-out median |log err| ${headline?.medianAbsLogErr ?? 'n/a'} (nested check ${nested?.medianAbsLogErr ?? 'n/a'}); ` +
+      `launch radar v14: leave-one-out median |log err| ${headline?.medianAbsLogErr ?? 'n/a'} (nested check ${nested?.medianAbsLogErr ?? 'n/a'}); ` +
       `relevant subset ${radar?.fit.relevant_median ?? 'n/a'}\n` +
-      `launch radar v13: 5-fold median |log err| ${fiveFold?.medianAbsLogErr ?? 'n/a'}; blind band coverage 50%=${cover?.cover50 ?? 'n/a'} 80%=${cover?.cover80 ?? 'n/a'}; ` +
+      `launch radar v14: 5-fold median |log err| ${fiveFold?.medianAbsLogErr ?? 'n/a'}; blind band coverage 50%=${cover?.cover50 ?? 'n/a'} 80%=${cover?.cover80 ?? 'n/a'}; ` +
       `AUC ${prob?.auc ?? 'n/a'} Brier ${prob?.brier ?? 'n/a'} (null ${prob?.nullBrier ?? 'n/a'})\n` +
-      `launch radar v13: wrote board.json, data.js, dashboard (${dashboardFiles.length} files), ` +
+      `launch radar v14: wrote board.json, data.js, dashboard (${dashboardFiles.length} files), ` +
       `screenshots (${screenshots.length} images) and dossier.json to ${outDir}${degraded === '' ? '' : ` [${degraded}]`}\n`,
   );
 }
