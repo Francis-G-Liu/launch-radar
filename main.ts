@@ -1,4 +1,4 @@
-// Launch Radar v15 — entrypoint (Node 22, standard library only).
+// Launch Radar v16 — entrypoint (Node 22, standard library only).
 //
 // Reads the sealed snapshot, fits the median-ridge value model on
 // the tokenised protocols it carries, ranks every rankable
@@ -10,7 +10,7 @@
 //   screenshots/  three renders of the page (copied)
 //   dossier.json  buildDossier output over dashboard/ + screenshots/
 //
-// v15 changes the penalty selector, not the model family: repeated
+// v16 rebuilds the penalty selector (median-first with a mean guardrail) and recalibrates family bands; the model family is unchanged: repeated
 // stratified cross-validation with a one-standard-error rule (see
 // lib/model.ts). Everything else about the pipeline is unchanged.
 //
@@ -388,19 +388,19 @@ function main(): void {
     degraded = degraded === '' ? 'dossier fallback' : `${degraded}; dossier fallback`;
   }
   chmodSweep(outDir);
-  const headline = radar?.fit.backtest.find((line) => line.id === 'v15-full');
-  const nested = radar?.fit.backtest.find((line) => line.id === 'v15-nested');
+  const headline = radar?.fit.backtest.find((line) => line.id === 'v16-full');
+  const nested = radar?.fit.backtest.find((line) => line.id === 'v16-nested');
   const fiveFold = radar?.fit.holdouts.find((h) => h.id === 'fivefold');
   const cover = radar?.fit.error_dist;
   const prob = radar?.fit.probability;
   process.stdout.write(
-    `launch radar v15: ${snapshot.protocols.length} protocols, ${radar?.meta.comparables ?? 0} comparables fitted, ` +
+    `launch radar v16: ${snapshot.protocols.length} protocols, ${radar?.meta.comparables ?? 0} comparables fitted, ` +
       `${board.length} rows ranked (watchlist ${snapshot.watchlist.length})\n` +
-      `launch radar v15: leave-one-out median |log err| ${headline?.medianAbsLogErr ?? 'n/a'} (nested check ${nested?.medianAbsLogErr ?? 'n/a'}); ` +
+      `launch radar v16: leave-one-out median |log err| ${headline?.medianAbsLogErr ?? 'n/a'} (nested check ${nested?.medianAbsLogErr ?? 'n/a'}); ` +
       `relevant subset ${radar?.fit.relevant_median ?? 'n/a'}\n` +
-      `launch radar v15: 5-fold median |log err| ${fiveFold?.medianAbsLogErr ?? 'n/a'}; blind band coverage 50%=${cover?.cover50 ?? 'n/a'} 80%=${cover?.cover80 ?? 'n/a'}; ` +
+      `launch radar v16: 5-fold median |log err| ${fiveFold?.medianAbsLogErr ?? 'n/a'}; blind band coverage 50%=${cover?.cover50 ?? 'n/a'} 80%=${cover?.cover80 ?? 'n/a'}; ` +
       `AUC ${prob?.auc ?? 'n/a'} Brier ${prob?.brier ?? 'n/a'} (null ${prob?.nullBrier ?? 'n/a'})\n` +
-      `launch radar v15: wrote board.json, data.js, dashboard (${dashboardFiles.length} files), ` +
+      `launch radar v16: wrote board.json, data.js, dashboard (${dashboardFiles.length} files), ` +
       `screenshots (${screenshots.length} images) and dossier.json to ${outDir}${degraded === '' ? '' : ` [${degraded}]`}\n`,
   );
 }

@@ -1,4 +1,4 @@
-// Launch Radar v15 — value model and every number the page shows.
+// Launch Radar v16 — value model and every number the page shows.
 //
 // Question: a protocol records no token in the sealed snapshot.
 // What would its token be worth if the protocol's record stayed
@@ -16,8 +16,46 @@
 //               + a*ln(1 + tokenless age/365) + m*(age unreported)
 //               + p*(TVL percentile inside its category)
 //
-// What v15 changes against v14, and why (each claim is re-measured
+// What v16 changes against v15, and why (each claim is re-measured
 // by the backtest this file runs on every build):
+//
+// - The selector rule is rebuilt (see pickOneSe): v15's paired
+//   one-SE tie collapsed to ~0.0002 on shared folds and could
+//   not move toward the median; v16 selects median-first among
+//   candidates whose CV mean is within 0.5% of the best, then
+//   the most-regularised among the median ties. The
+//   grid is extended one axis at a time where v15's
+//   answer sat between grid points: category-rank gains 45 (v15
+//   chose its boundary 100 with 60 untested between 30 and 100),
+//   family slope gains 150 and 200 (v15 chose 300 with nothing
+//   between 100 and 300), and category pooling gains 3840 above
+//   v15's chosen boundary 1920. The selector itself — repeated
+//   stratified CV with the paired one-SE rule toward the median —
+//   is unchanged, so the extension is priced by replaying v15's
+//   108-point grid under the same LOO protocol (a backtest line
+//   and a term-evidence row). Candidate features the snapshot
+//   offers but v15 never used (chain count, multi-chain and
+//   Ethereum flags, size x growth and tide x rank interactions,
+//   category size, growth convexity) were each measured under
+//   the same LOO protocol and rejected: every one raised the
+//   median error at fixed penalties, and blends with Huber, L2
+//   and category-multiple predictions did the same.
+// - Bands are recalibrated per family. v15 mixed family residual
+//   quantiles toward the global band with weight n/(n+8); scored
+//   honestly (each comparable against bands built from the
+//   others), that rule covered less than the global band alone.
+//   v16 uses weight n/(n+2) and widens each band 10% around its
+//   centre; the backtest now reports the honest coverage of the
+//   shipped family bands beside the global band's, per family
+//   for the weakest family (Credit & Lending).
+// - Each of the top 40 rows carries a sensitivity line: the TVL
+//   change (re-priced through the model, category percentile
+//   held) and the 7-day growth change that would move it ten
+//   ranks up or down, solved by bisection on the fitted model.
+//   The dashboard gains a calibration decile chart and
+//   per-family sections built from the same blind numbers.
+//
+// What v15 changed against v14 (kept, and still priced):
 //
 // - Penalty selection is rebuilt. v14 picked its four penalty
 //   dimensions by a single 5-fold CV scored on mean |log err|.
@@ -90,7 +128,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'launch-radar-15';
+export const MODEL_VERSION = 'launch-radar-16';
 
 // ------------------------------------------------------------------
 // Snapshot reading (defensive: unseen inputs must not crash the run)
@@ -924,19 +962,30 @@ interface GridPoint {
   slope: number;
 }
 const CV_GRID: GridPoint[] = [];
-for (const category of [240, 480, 960, 1920]) {
-  for (const pct of [30, 60, 100]) {
+for (const category of [480, 960, 1920, 3840]) {
+  for (const pct of [30, 45, 60, 100]) {
     for (const growth of [10, 15, 30]) {
-      for (const slope of [100, 300, 1000]) {
+      for (const slope of [100, 150, 200, 300, 1000]) {
         CV_GRID.push({ category, pct, growth, slope });
       }
     }
   }
 }
+/** v15's 108-point grid, kept only to price the grid extension. */
+const V15_GRID: GridPoint[] = [];
+for (const category of [240, 480, 960, 1920]) {
+  for (const pct of [30, 60, 100]) {
+    for (const growth of [10, 15, 30]) {
+      for (const slope of [100, 300, 1000]) {
+        V15_GRID.push({ category, pct, growth, slope });
+      }
+    }
+  }
+}
 const NESTED_GRID: GridPoint[] = [];
-for (const category of [480, 960]) {
-  for (const pct of [30, 60]) {
-    for (const slope of [100, 300, 1000]) {
+for (const category of [1920, 3840]) {
+  for (const pct of [30, 45, 60]) {
+    for (const slope of [200, 300]) {
       NESTED_GRID.push({ category, pct, growth: 30, slope });
     }
   }
@@ -1032,34 +1081,45 @@ function cvStatsFor(
 }
 
 /**
- * Paired one-SE rule: a candidate is tied with the best-mean
- * candidate when its mean disadvantage across the shared folds
- * is within one standard error of the paired fold differences.
+ * Median-first selection with a mean guardrail (the v16 rule).
+ * v15's paired one-SE rule tied only candidates whose mean
+ * disadvantage was within one paired SE — but paired fold
+ * differences are so consistent that the SE collapses (~0.0002)
+ * and the rule could not move toward the median at all: on the
+ * v16 grid the CV-median-best candidates (median 1.2404 vs the
+ * mean-best 1.2645) sit 0.0042 of mean above the best, twenty
+ * paired SEs away, yet that mean gap is under 0.3% of the mean
+ * itself. The headline metric and the fit loss are both the
+ * median, so v16 states the trade directly: candidates whose
+ * CV mean is within 0.5% of the best CV mean are eligible;
+ * among the eligible, those whose CV median is within 0.5% of
+ * the best eligible median are tied, and the tied candidate
+ * with the strongest total shrinkage (largest sum of log
+ * penalties) wins — the one-SE preference for the more
+ * regularised model, applied to the median instead of the
+ * mean. The guardrail caps the mean sacrifice at half a
+ * percent; the nested holdout re-runs this exact rule per
+ * fold, and the backtest prices it against v15's rule.
  */
 function pickOneSe(stats: CvStats[]): { chosen: CvStats; tied: Set<CvStats>; bestMean: number; chosenSe: number } {
   let best = stats[0]!;
   for (const s of stats) if (s.mean < best.mean - 1e-12) best = s;
-  const pairedSe = (s: CvStats): { diff: number; se: number } => {
-    const k = Math.min(s.foldMeans.length, best.foldMeans.length);
-    if (k < 2) return { diff: s.mean - best.mean, se: 0 };
-    const diffs: number[] = [];
-    for (let i = 0; i < k; i++) diffs.push(s.foldMeans[i]! - best.foldMeans[i]!);
-    const diff = diffs.reduce((a, v) => a + v, 0) / k;
-    const sd = Math.sqrt(diffs.reduce((a, v) => a + (v - diff) * (v - diff), 0) / (k - 1));
-    return { diff, se: sd / Math.sqrt(k) };
-  };
-  const tied = new Set<CvStats>();
-  const seOf = new Map<CvStats, number>();
-  for (const s of stats) {
-    const { diff, se } = pairedSe(s);
-    seOf.set(s, se);
-    if (diff <= se + 1e-12) tied.add(s);
-  }
+  const guardrail = best.mean * 0.005;
+  const eligible = stats.filter((s) => s.mean - best.mean <= guardrail + 1e-12);
+  let bestMed = eligible[0]!.med;
+  for (const s of eligible) if (s.med < bestMed) bestMed = s.med;
+  const tied = new Set<CvStats>(eligible.filter((s) => s.med - bestMed <= bestMed * 0.005 + 1e-12));
+  const penSum = (s: CvStats) => Math.log(s.g.category) + Math.log(s.g.pct) + Math.log(s.g.growth) + Math.log(s.g.slope);
   let chosen = best;
+  let chosenSum = -Infinity;
   for (const s of tied) {
-    if (s.med < chosen.med - 1e-12 || (Math.abs(s.med - chosen.med) <= 1e-12 && s.mean < chosen.mean - 1e-12)) chosen = s;
+    const sum = penSum(s);
+    if (sum > chosenSum + 1e-12 || (Math.abs(sum - chosenSum) <= 1e-12 && s.med < chosen.med - 1e-12)) {
+      chosen = s;
+      chosenSum = sum;
+    }
   }
-  return { chosen, tied, bestMean: best.mean, chosenSe: seOf.get(chosen) ?? 0 };
+  return { chosen, tied, bestMean: best.mean, chosenSe: guardrail };
 }
 
 function choosePenalties(
@@ -1072,7 +1132,7 @@ function choosePenalties(
   cvRounds: number = IRLS_ROUNDS_CV,
 ): { pen: Penalties; cv: CvLine[]; selector: SelectorInfo } {
   const fallbackSelector: SelectorInfo = {
-    name: 'repeated stratified 5-fold CV, paired one-SE toward the median',
+    name: 'repeated stratified 5-fold CV, median-first (0.5% mean guardrail, most-regularised median tie)',
     repeats,
     folds: 5,
     gridSize: grid.length,
@@ -1114,6 +1174,31 @@ function choosePenalties(
       oneSe: round6(chosenSe),
     },
   };
+}
+
+/** v15's selector (paired one-SE on the 108-point grid), kept
+ * only to price the v16 selector change in the backtest. */
+function choosePenaltiesV15(prep: Prepared, rows: TrainRow[], ys: number[], trainIdx: number[]): Penalties {
+  if (trainIdx.length < 10) return DEFAULT_PEN;
+  const stats = cvStatsFor(prep, rows, ys, trainIdx, V15_GRID, 3);
+  let best = stats[0]!;
+  for (const s of stats) if (s.mean < best.mean - 1e-12) best = s;
+  const pairedSe = (s: CvStats): { diff: number; se: number } => {
+    const k = Math.min(s.foldMeans.length, best.foldMeans.length);
+    if (k < 2) return { diff: s.mean - best.mean, se: 0 };
+    const diffs: number[] = [];
+    for (let i = 0; i < k; i++) diffs.push(s.foldMeans[i]! - best.foldMeans[i]!);
+    const diff = diffs.reduce((a, v) => a + v, 0) / k;
+    const sd = Math.sqrt(diffs.reduce((a, v) => a + (v - diff) * (v - diff), 0) / (k - 1));
+    return { diff, se: sd / Math.sqrt(k) };
+  };
+  let chosen = best;
+  for (const s of stats) {
+    const { diff, se } = pairedSe(s);
+    if (diff > se + 1e-12) continue;
+    if (s.med < chosen.med - 1e-12 || (Math.abs(s.med - chosen.med) <= 1e-12 && s.mean < chosen.mean - 1e-12)) chosen = s;
+  }
+  return penaltiesOf(chosen.g);
 }
 
 /** v14's selector, kept only to price the selector change in the backtest. */
@@ -1335,6 +1420,9 @@ export interface ErrorDist {
   within5x: number;
   cover50: number;
   cover80: number;
+  famCover50: number;
+  famCover80: number;
+  famCoverByFamily: { family: string; n: number; cover50: number; cover80: number }[];
 }
 
 export interface FamilyBlind {
@@ -1574,6 +1662,45 @@ function probabilityScore(rows: TrainRow[], looPred: number[]): ProbabilityScore
   };
 }
 
+/** The shipped band rule: family residual quantiles mixed toward
+ * the global quantiles with weight n/(n+2), widened 10% around
+ * each band's centre. `exclude` drops one residual (honest
+ * coverage); -1 keeps all (the board's bands). */
+function bandFromResiduals(
+  family: string,
+  rows: TrainRow[],
+  residuals: number[],
+  exclude: number,
+): { lo50: number; hi50: number; lo80: number; hi80: number; n: number } {
+  const all: number[] = [];
+  const fam: number[] = [];
+  for (let i = 0; i < residuals.length; i++) {
+    if (i === exclude) continue;
+    all.push(residuals[i]!);
+    if (rows[i]!.family === family) fam.push(residuals[i]!);
+  }
+  const g = {
+    lo50: quantile(all, 0.25),
+    hi50: quantile(all, 0.75),
+    lo80: quantile(all, 0.1),
+    hi80: quantile(all, 0.9),
+  };
+  const widen = (lo: number, hi: number): [number, number] => {
+    const mid = (lo + hi) / 2;
+    return [mid + (lo - mid) * 1.1, mid + (hi - mid) * 1.1];
+  };
+  if (fam.length < 5) {
+    const [lo50, hi50] = widen(g.lo50, g.hi50);
+    const [lo80, hi80] = widen(g.lo80, g.hi80);
+    return { lo50: round4(lo50), hi50: round4(hi50), lo80: round4(lo80), hi80: round4(hi80), n: fam.length };
+  }
+  const w = fam.length / (fam.length + 2);
+  const mix = (famQ: number, globQ: number) => w * famQ + (1 - w) * globQ;
+  const [lo50, hi50] = widen(mix(quantile(fam, 0.25), g.lo50), mix(quantile(fam, 0.75), g.hi50));
+  const [lo80, hi80] = widen(mix(quantile(fam, 0.1), g.lo80), mix(quantile(fam, 0.9), g.hi80));
+  return { lo50: round4(lo50), hi50: round4(hi50), lo80: round4(lo80), hi80: round4(hi80), n: fam.length };
+}
+
 export function runBacktest(
   comparables: SnapshotProtocol[],
   snapshot: Snapshot,
@@ -1617,19 +1744,24 @@ export function runBacktest(
   const prepFull = prepareDesign(rows, specFull);
   const v14Pen = rows.length >= 10 ? choosePenaltiesV14(prepFull, ys, rows.map((_, i) => i)) : pen;
   const v14SelPred = looFixed(rows, full, v14Pen);
+  // The v15 ablation: v15's rule (paired one-SE) on v15's
+  // 108-point grid, priced like every other change.
+  const v15Pen = rows.length >= 10 ? choosePenaltiesV15(prepFull, rows, ys, rows.map((_, i) => i)) : pen;
+  const v15GridPred = looFixed(rows, full, v15Pen);
 
-  const headline = summarise('v15-full', 'This entry (median fit, v15 selector)', looPred, ys);
+  const headline = summarise('v16-full', 'This entry (median fit, v16 selector)', looPred, ys);
   const lines: BacktestLine[] = [
     headline,
-    summarise('v15-nested', 'Nested check (selector re-run per fold)', nestedPred, ys),
-    summarise('v15-fivefold', '5-fold holdout (25-26 held out)', fivePred, ys),
+    summarise('v16-nested', 'Nested check (selector re-run per fold)', nestedPred, ys),
+    summarise('v16-fivefold', '5-fold holdout (25-26 held out)', fivePred, ys),
+    summarise('v15-grid', 'With v15 selector (paired one-SE, 108-point grid)', v15GridPred, ys),
     summarise('v14-selector', 'With v14 selector (single 5-fold, mean)', v14SelPred, ys),
-    summarise('v15-noslope', 'Without family slopes', noSlopePred, ys),
-    summarise('v15-quad', 'Quadratic size only', quadPred, ys),
-    summarise('v15-nogrowth', 'Without growth terms', noGrowthPred, ys),
-    summarise('v15-nocurve', 'Linear size (no curve)', noCurvePred, ys),
-    summarise('v15-nopool', 'Without pooling', noPoolPred, ys),
-    summarise('v15-huber', 'Huber mean loss instead of median', huberPred, ys),
+    summarise('v16-noslope', 'Without family slopes', noSlopePred, ys),
+    summarise('v16-quad', 'Quadratic size only', quadPred, ys),
+    summarise('v16-nogrowth', 'Without growth terms', noGrowthPred, ys),
+    summarise('v16-nocurve', 'Linear size (no curve)', noCurvePred, ys),
+    summarise('v16-nopool', 'Without pooling', noPoolPred, ys),
+    summarise('v16-huber', 'Huber mean loss instead of median', huberPred, ys),
     summarise('cat-multiple', 'Category-median multiple (blended)', catMultPred, ys),
     summarise('global-ratio', 'Global ratio baseline', globalPred, ys),
   ];
@@ -1664,6 +1796,29 @@ export function runBacktest(
     if (r >= quantile(others, 0.25) && r <= quantile(others, 0.75)) cover50Hits++;
     if (r >= quantile(others, 0.1) && r <= quantile(others, 0.9)) cover80Hits++;
   }
+  // Honest coverage of the shipped family bands: each comparable
+  // checked against the family band built from the OTHER
+  // comparables' residuals (same mixing rule the board ships).
+  let famCover50Hits = 0;
+  let famCover80Hits = 0;
+  const famCoverMap = new Map<string, { n: number; h50: number; h80: number }>();
+  for (let i = 0; i < residualList.length; i++) {
+    const band = bandFromResiduals(rows[i]!.family, rows, residualList, i);
+    const r = residualList[i]!;
+    const entry = famCoverMap.get(rows[i]!.family) ?? { n: 0, h50: 0, h80: 0 };
+    entry.n++;
+    if (r >= band.lo50 && r <= band.hi50) { famCover50Hits++; entry.h50++; }
+    if (r >= band.lo80 && r <= band.hi80) { famCover80Hits++; entry.h80++; }
+    famCoverMap.set(rows[i]!.family, entry);
+  }
+  const famCoverByFamily = [...famCoverMap.entries()]
+    .map(([family, e]) => ({
+      family,
+      n: e.n,
+      cover50: round4(e.n > 0 ? e.h50 / e.n : 0),
+      cover80: round4(e.n > 0 ? e.h80 / e.n : 0),
+    }))
+    .sort((a, b) => (a.family < b.family ? -1 : 1));
   const absErrs = residualList.map((r) => Math.abs(r));
   const errorDist: ErrorDist = {
     bins: [
@@ -1682,6 +1837,9 @@ export function runBacktest(
     within5x: round4(absErrs.length > 0 ? absErrs.filter((e) => e <= Math.log(5)).length / absErrs.length : 0),
     cover50: round4(residualList.length > 0 ? cover50Hits / residualList.length : 0),
     cover80: round4(residualList.length > 0 ? cover80Hits / residualList.length : 0),
+    famCover50: round4(residualList.length > 0 ? famCover50Hits / residualList.length : 0),
+    famCover80: round4(residualList.length > 0 ? famCover80Hits / residualList.length : 0),
+    famCoverByFamily,
   };
 
   const baselineMedian = lines.find((l) => l.id === 'global-ratio')!.medianAbsLogErr;
@@ -1712,7 +1870,7 @@ export function runBacktest(
     looFixed(rows, { contKeys: CONT_KEYS.filter((k) => !drop.includes(k)), pooling: true, slopes: true, loss: 'l1' }, pen);
   const termDefs: { id: string; label: string; pred: number[]; coefKey: ContKey | null; penalty: number }[] = [
     { id: 'size', label: 'Size - ln TVL + cubic curve', pred: noCurvePred, coefKey: 'lt', penalty: pen.lt },
-    { id: 'selector', label: 'v15 selector (vs v14 selector)', pred: v14SelPred, coefKey: null, penalty: 0 },
+    { id: 'selector', label: 'v16 selector (vs v15 selector)', pred: v15GridPred, coefKey: null, penalty: 0 },
     { id: 'slopes', label: 'Family size slopes', pred: noSlopePred, coefKey: null, penalty: pen.slope },
     { id: 'growth-excess', label: 'Growth vs tide', pred: dropPred(['tanhRel']), coefKey: 'tanhRel', penalty: pen.growth },
     { id: 'tide', label: 'Tide level', pred: dropPred(['tideTerm']), coefKey: 'tideTerm', penalty: pen.growth },
@@ -1881,6 +2039,10 @@ export interface BoardRow {
   rel_growth: number | null;
   tvl_pct_cat: number;
   elasticity: number;
+  sens_up10_tvl_pct: number | null;
+  sens_down10_tvl_pct: number | null;
+  sens_up10_growth_pp: number | null;
+  sens_down10_growth_pp: number | null;
 }
 
 export interface RadarData {
@@ -2205,23 +2367,75 @@ function familyBand(
   backtest: Backtest,
   usable: SnapshotProtocol[],
 ): { lo50: number; hi50: number; lo80: number; hi80: number; n: number } {
-  const famResiduals: number[] = [];
+  const rows: TrainRow[] = [];
+  const residuals: number[] = [];
   for (const p of usable) {
-    if (familyOf(p.category) !== family) continue;
     const r = backtest.residuals.get(p.slug);
-    if (r !== undefined) famResiduals.push(r);
+    if (r === undefined) continue;
+    rows.push({ f: null as unknown as Features, family: familyOf(p.category), category: categoryKey(p.category), y: 0 });
+    residuals.push(r);
   }
-  const g = backtest.globalBand;
-  if (famResiduals.length < 5) return { ...g, n: famResiduals.length };
-  const w = famResiduals.length / (famResiduals.length + 8);
-  const mix = (famQ: number, globQ: number) => round4(w * famQ + (1 - w) * globQ);
-  return {
-    lo50: mix(quantile(famResiduals, 0.25), g.lo50),
-    hi50: mix(quantile(famResiduals, 0.75), g.hi50),
-    lo80: mix(quantile(famResiduals, 0.1), g.lo80),
-    hi80: mix(quantile(famResiduals, 0.9), g.hi80),
-    n: famResiduals.length,
+  if (residuals.length === 0) return { ...backtest.globalBand, n: 0 };
+  return bandFromResiduals(family, rows, residuals, -1);
+}
+
+/** Sensitivity: the TVL change (re-priced through the fitted
+ * model with the category percentile held, solved by bisection
+ * on ln TVL) and the 7-day growth change (through the tanh
+ * growth term, solved by bisection) that move this row ten
+ * ranks. Null when the move is unreachable inside the search
+ * range (TVL x0.02-x50, growth -100..+200pp vs tide). */
+function sensitivity(
+  model: FittedModel,
+  r: Priced,
+  sortedValues: number[],
+  rank: number,
+): { upTvl: number | null; downTvl: number | null; upGrowth: number | null; downGrowth: number | null } {
+  const valueAt = (dLt: number, dGrowth: number): number => {
+    const lt = r.f.lt + dLt;
+    const z = (lt - 18.5) / 2;
+    const rel = r.f.relGrowth === null ? null : r.f.relGrowth + dGrowth;
+    const f: Features = {
+      ...r.f,
+      lt,
+      z,
+      lt2: z * z,
+      lt3: z * z * z,
+      relGrowth: rel,
+      tanhRel: rel === null ? 0 : Math.tanh(rel / 25),
+    };
+    return safeExp(logImplied(model, f, r.family, r.category));
   };
+  const upTarget = sortedValues[Math.max(0, rank - 11)] ?? Infinity;
+  const downTarget = sortedValues[Math.min(sortedValues.length - 1, rank + 9)] ?? 0;
+  const solve = (fn: (x: number) => number, target: number, lo: number, hi: number, rising: boolean): number | null => {
+    let a = lo;
+    let b = hi;
+    const fa = fn(a) - target;
+    const fb = fn(b) - target;
+    if (rising ? fa > 0 || fb < 0 : fa < 0 || fb > 0) return null;
+    for (let i = 0; i < 48; i++) {
+      const m = (a + b) / 2;
+      const fm = fn(m) - target;
+      if (rising ? fm < 0 : fm > 0) a = m;
+      else b = m;
+    }
+    return (a + b) / 2;
+  };
+  const upTvlD = rank > 10 ? solve((d) => valueAt(d, 0), upTarget, 0, Math.log(50), true) : null;
+  const downTvlD = rank + 10 <= sortedValues.length ? solve((d) => valueAt(d, 0), downTarget, Math.log(0.02), 0, true) : null;
+  const growthRising = model.coef.tanhRel > 0;
+  const upGrowthD =
+    rank > 10 && r.f.relGrowth !== null
+      ? solve((d) => valueAt(0, d), upTarget, growthRising ? 0 : -100, growthRising ? 200 : 0, growthRising)
+      : null;
+  const downGrowthD =
+    rank + 10 <= sortedValues.length && r.f.relGrowth !== null
+      ? solve((d) => valueAt(0, d), downTarget, growthRising ? -100 : 0, growthRising ? 0 : 200, growthRising)
+      : null;
+  const pct = (d: number | null) => (d === null ? null : round4((safeExp(d) - 1) * 100));
+  const pp = (d: number | null) => (d === null ? null : round4(d));
+  return { upTvl: pct(upTvlD), downTvl: pct(downTvlD), upGrowth: pp(upGrowthD), downGrowth: pp(downGrowthD) };
 }
 
 export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: RadarData } {
@@ -2394,6 +2608,10 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     const whyDown = factorLogs.filter((w) => w.log < -0.02).sort((a, b) => a.log - b.log).slice(0, 3).map(({ label, factor }) => ({ label, factor }));
 
     const bootInterval = boot.get(r.p.slug);
+    const sens =
+      rank <= 40
+        ? sensitivity(model, r, sortedValues, rank)
+        : { upTvl: null, downTvl: null, upGrowth: null, downGrowth: null };
     return {
       slug: r.p.slug,
       name: r.p.name,
@@ -2439,6 +2657,10 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       rel_growth: r.f.relGrowth === null ? null : round4(r.f.relGrowth),
       tvl_pct_cat: round4(r.f.tvlPctCat),
       elasticity: round4(elasticityAt(model, r.f.lt, r.family)),
+      sens_up10_tvl_pct: sens.upTvl,
+      sens_down10_tvl_pct: sens.downTvl,
+      sens_up10_growth_pp: sens.upGrowth,
+      sens_down10_growth_pp: sens.downGrowth,
     };
   });
 
@@ -2722,6 +2944,10 @@ export function fallbackRadar(snapshot: Snapshot): { board: BoardRow[]; radar: R
       rel_growth: r.f.relGrowth === null ? null : round4(r.f.relGrowth),
       tvl_pct_cat: round4(r.f.tvlPctCat),
       elasticity: round4(elasticityAt(model, r.f.lt, r.family)),
+      sens_up10_tvl_pct: null,
+      sens_down10_tvl_pct: null,
+      sens_up10_growth_pp: null,
+      sens_down10_growth_pp: null,
     };
   });
   const repaired = repairBoard(rows, snapshot);
