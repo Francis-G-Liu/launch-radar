@@ -3,176 +3,88 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Launch Radar — every value term fitted, twice blind-tested</title>
+<title>Launch Radar v13 — pre-token protocols ranked by implied value</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <header class="topbar">
   <div class="brand">
-    <svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" stroke-width="2" opacity=".3"/><circle cx="20" cy="20" r="11" fill="none" stroke="currentColor" stroke-width="2" opacity=".55"/><circle cx="20" cy="20" r="5" fill="none" stroke="currentColor" stroke-width="2" opacity=".8"/><circle cx="20" cy="20" r="1.8" fill="currentColor"/><path d="M20 20 L32 8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="29.5" cy="12.5" r="2.4" fill="#f5b544"/><circle cx="13" cy="27" r="1.8" fill="#2dd4bf"/></svg>
+    <div class="brand-mark" aria-hidden="true"></div>
     <div>
-      <h1>Launch Radar</h1>
-      <p class="tag" id="answerline">Pre-token protocols ranked by what a token would be worth on today's record.</p>
+      <h1>Launch Radar <span class="ver">v13</span></h1>
+      <p class="tagline">Pre-token protocols ranked by what their launch would be worth — priced the way the market prices traded tokens, tested blind.</p>
     </div>
   </div>
-  <div class="topmeta">
-    <p id="snapline">Loading snapshot…</p>
-    <nav class="tabs" aria-label="Views">
-      <button id="tab-board" class="tab active" data-view="board" type="button">Board</button>
-      <button id="tab-analysis" class="tab" data-view="analysis" type="button">Analysis</button>
-      <button id="tab-method" class="tab" data-view="method" type="button">Method &amp; blind test</button>
-    </nav>
-  </div>
+  <nav class="tabs" aria-label="Views">
+    <button type="button" class="tab active" data-view="board">Board</button>
+    <button type="button" class="tab" data-view="analysis">Analysis</button>
+    <button type="button" class="tab" data-view="method">Method</button>
+  </nav>
 </header>
 
-<section id="view-board" class="view">
-  <div class="start-strip">
-    <div class="start-card" id="starthere"></div>
-    <div class="evidence-card" id="evidencestrip"></div>
-  </div>
-  <div class="answer">
-    <div class="answer-head">
-      <h2>Farm these first</h2>
-      <p>Value × readiness. Click for evidence + plan.</p>
-    </div>
-    <div class="answer-cards" id="farmfirst"></div>
-  </div>
-  <p class="kpis" id="kpis"></p>
-  <div class="board-grid">
-    <div class="board-main">
-      <div class="filters">
-        <label>Search<input id="f-q" type="search" placeholder="Name or slug…" autocomplete="off"></label>
-        <label>Family<select id="f-family"><option value="">All families</option></select></label>
-        <label>Category<select id="f-cat"><option value="">All categories</option></select></label>
-        <label>Chain<select id="f-chain"><option value="">All chains</option></select></label>
-        <label>Sort<select id="f-sort">
-          <option value="rank">Rank — implied value</option>
-          <option value="farmfirst">Farm first — value × readiness</option>
-          <option value="readiness">Farm readiness</option>
-          <option value="tvl">TVL, high to low</option>
-          <option value="growth">Beats its tide most</option>
-          <option value="age">Longest without a token</option>
-          <option value="multiple">Implied × TVL</option>
-          <option value="valuePerWeek">Implied per farm week</option>
-          <option value="bearRank">Bear-case rank</option>
-        </select></label>
-        <div class="chips" id="f-chips">
-          <button type="button" class="chip-btn active" data-seg="">All ranked</button>
-          <button type="button" class="chip-btn" data-seg="watch">Watchlist</button>
-          <button type="button" class="chip-btn" data-seg="early">Early finds &lt; $50M</button>
-          <button type="button" class="chip-btn" data-seg="cheap">Priced below peers</button>
-          <button type="button" class="chip-btn" data-seg="hot">Beating tide</button>
-          <button type="button" class="chip-btn" data-seg="old">Running 2y+ tokenless</button>
-          <button type="button" class="chip-btn" data-seg="solid">Evidence A/B</button>
-          <button type="button" class="chip-btn" data-seg="robust">Holds top 50 (bear case)</button>
-          <button type="button" class="chip-btn" data-seg="farmnow">Start here: farm now</button>
-        </div>
-      </div>
-      <p class="countline" id="countline"></p>
-      <div class="table-wrap">
-        <table class="board">
-          <colgroup><col style="width:24px"><col><col style="width:118px"><col style="width:80px"><col style="width:62px"><col style="width:78px"><col style="width:52px"><col style="width:56px"><col style="width:24px"></colgroup>
-          <thead><tr>
-            <th class="num">#</th><th>Protocol — why this rank</th><th class="num">Implied value</th>
-            <th class="num">× TVL vs peers</th><th class="num">TVL</th><th class="num">7d vs tide</th>
-            <th class="num">Age</th><th class="num">Ready</th><th title="Compare up to 3">⇄</th>
-          </tr></thead>
-          <tbody id="rows"></tbody>
-        </table>
-      </div>
-      <div id="compare" hidden></div>
-      <p class="hint">Click a row for its evidence card. Tick ⇄ (max 3) to compare. No launch is predicted; bands cover blind tests at stated rates (Method).</p>
-    </div>
-    <aside class="rail">
-      <div class="card">
-        <h3>Blind test — priced without seeing the answer</h3>
-        <div id="rail-calib"></div>
-        <p class="note" id="rail-calib-note"></p>
-        <div id="rail-holdouts"></div>
-      </div>
-      <div class="card">
-        <h3>Every value term is fitted — dropping any one hurts</h3>
-        <div id="rail-terms"></div>
-        <p class="note" id="rail-separation"></p>
-      </div>
-      <div class="card">
-        <h3>Blind-error distribution</h3>
-        <div id="rail-errdist"></div>
-        <p class="note" id="rail-errdist-note"></p>
-      </div>
-      <div class="card">
-        <h3>Family heat — median implied</h3>
-        <div id="rail-families"></div>
-      </div>
-    </aside>
-  </div>
-</section>
+<main>
+  <section id="evidence-cover" aria-label="Evidence summary"></section>
+  <section id="start-here" aria-label="Start here"></section>
 
-<section id="view-detail" class="view" hidden>
-  <button id="detail-back" class="back" type="button">← Back to board</button>
-  <div id="detail-body"></div>
-</section>
+  <section id="view-board" class="view">
+    <div class="controls" aria-label="Board controls">
+      <label class="ctl grow">Search
+        <input id="f-search" type="search" placeholder="protocol name or slug" autocomplete="off">
+      </label>
+      <label class="ctl">Family
+        <select id="f-family"><option value="">All families</option></select>
+      </label>
+      <label class="ctl">Category
+        <select id="f-category"><option value="">All categories</option></select>
+      </label>
+      <label class="ctl">Chain
+        <select id="f-chain"><option value="">All chains</option></select>
+      </label>
+      <label class="ctl">Sort by
+        <select id="f-sort">
+          <option value="rank">Model rank</option>
+          <option value="value">Implied value</option>
+          <option value="tvl">TVL</option>
+          <option value="multiple">Implied multiple</option>
+          <option value="readiness">Readiness</option>
+          <option value="bootwidth">Bootstrap interval width</option>
+          <option value="peer">Peer agreement</option>
+          <option value="farmcost">Farm plan cost</option>
+        </select>
+      </label>
+    </div>
+    <div class="segments" id="segments" aria-label="Segments"></div>
+    <p class="board-meta" id="board-meta"></p>
+    <div class="board-wrap">
+      <table class="board" id="board-table">
+        <thead>
+          <tr>
+            <th class="num">#</th>
+            <th>Protocol</th>
+            <th>Decision</th>
+            <th class="num">Implied value</th>
+            <th class="num">50% band</th>
+            <th class="num">x TVL</th>
+            <th class="num">TVL</th>
+            <th class="num">7d</th>
+            <th>Peer-median check</th>
+            <th>Rank range</th>
+            <th class="num">Farm cost</th>
+          </tr>
+        </thead>
+        <tbody id="board-body"></tbody>
+      </table>
+    </div>
+    <p class="fineprint">Implied value is this entry's own claim: what the token would be worth if the protocol's record stayed as it is. It is not a prediction that a token will be issued. “Records no token” means the snapshot's DefiLlama record carries none — not proof that none exists.</p>
+  </section>
 
-<section id="view-analysis" class="view" hidden>
-  <div class="analysis-grid">
-    <div class="card wide">
-      <h3>Top 10 evidence cards</h3>
-      <div id="an-top10"></div>
-      <p class="note">Peer multiple, scenario range and nearest falsifier per row. Board click opens the full card.</p>
-    </div>
-    <div class="card wide">
-      <h3>Size vs value</h3>
-      <div id="an-scatter"></div>
-      <p class="note">Log–log: amber = traded caps, teal = implied. Elasticity rises with TVL; mid-size TVL is discounted most.</p>
-    </div>
-    <div class="card wide">
-      <h3>Calibration — blind vs actual</h3>
-      <div id="an-calib"></div>
-      <div id="an-calib-table"></div>
-      <p class="note">Dots on the diagonal priced exactly; spread = band width. Decile ratio near ×1 = right level.</p>
-    </div>
-    <div class="card">
-      <h3>Fitted family factors</h3>
-      <div id="an-families"></div>
-      <p class="note">Pooled family multiples after size/growth/age/rank, shrunk to ×1 when thin.</p>
-    </div>
-    <div class="card">
-      <h3>Blind accuracy by family</h3>
-      <div id="an-familyblind"></div>
-      <p class="note">Weak families get wide bands and low grades — shown, not averaged away.</p>
-    </div>
-    <div class="card">
-      <h3>Category tides (7-day TVL change)</h3>
-      <div id="an-tides"></div>
-      <p class="note">Growth judged vs tide: excess discounted, tide itself premium.</p>
-    </div>
-    <div class="card">
-      <h3>Blind-error distribution</h3>
-      <div id="an-errdist"></div>
-      <p class="note" id="an-errdist-note"></p>
-    </div>
-    <div class="card wide">
-      <h3>Separation — what was ranked, what was not, and why</h3>
-      <div id="an-separation"></div>
-    </div>
-    <div class="card wide">
-      <h3>Category price table</h3>
-      <div class="table-wrap"><table class="mini" id="an-categories">
-        <thead><tr><th>Category</th><th>Family</th><th class="num">Deviation ×</th><th class="num">Traded peers</th><th class="num">Tide</th><th class="num">Board rows</th></tr></thead>
-        <tbody id="an-cat-body"></tbody>
-      </table></div>
-    </div>
-  </div>
-</section>
+  <section id="view-detail" class="view hidden" aria-label="Protocol detail"></section>
+  <section id="view-analysis" class="view hidden" aria-label="Analysis"></section>
+  <section id="view-method" class="view hidden" aria-label="Method"></section>
+</main>
 
-<section id="view-method" class="view" hidden>
-  <div id="method-body"></div>
-</section>
+<footer class="footer" id="footer"></footer>
 
-<footer>
-  <p>One entry's claim on the sealed snapshot. “Records no token” is DefiLlama's record, not proof. Not financial advice: never deposit funds you cannot afford to lose.</p>
-  <p id="footline"></p>
-</footer>
 <script src="../data.js"></script>
 <script src="app.js"></script>
 </body>

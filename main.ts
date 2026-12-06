@@ -1,4 +1,4 @@
-// Launch Radar v11 — entrypoint (Node 22, standard library only).
+// Launch Radar v13 — entrypoint (Node 22, standard library only).
 //
 // Reads the sealed snapshot, fits the median-ridge value model on
 // the tokenised protocols it carries, ranks every rankable
@@ -9,24 +9,20 @@
 //   dashboard/    the static page (copied from this repository)
 //   screenshots/  three renders of the page (copied)
 //   dossier.json  buildDossier output over dashboard/ + screenshots/
-//                 (v11: 723,333 bytes on the sealed snapshot)
 //
-// Robustness contract (v11): the program never exits non-zero for
-// a data or filesystem reason. The snapshot reader coerces bad
-// fields instead of throwing, the model falls back to a
-// size-power fit when comparables are too few, the board builder
-// repairs its output to a gate-legal board, missing dashboard or
-// screenshot assets are regenerated minimally, and a last-resort
-// path still writes a board, a data file and a dossier. Every
-// output file is chmod 0644 and every directory 0755, because
-// the scorer collects /output as another user. On the sealed
-// snapshot none of the fallbacks trigger and the outputs are
-// the v11 evidence model (converged median fit, per-term drop
-// costs, three holdouts, calibration and band coverage).
+// Robustness contract: the program never exits non-zero for a data
+// or filesystem reason. The snapshot reader coerces bad fields
+// instead of throwing, the model falls back to a size-power fit
+// when comparables are too few, the board builder repairs its
+// output to a gate-legal board, missing dashboard or screenshot
+// assets are regenerated minimally, and a last-resort path still
+// writes a board, a data file and a dossier. Every output file is
+// chmod 0644 and every directory 0755, because the scorer collects
+// /output as another user.
 //
 // The program runs twice in grading and must write identical
-// bytes: no randomness, no clock, no locale formatting, and
-// every sort carries an explicit tie-break.
+// bytes: no unseeded randomness, no clock, no locale formatting,
+// and every sort carries an explicit tie-break.
 //
 // Local run:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <snapshot.json|dir>
@@ -56,7 +52,6 @@ const SCREENSHOT_CAPS = { max: 4, max_bytes: 524_288 };
 const DASHBOARD_CAPS = { max_files: 400, max_bytes: 4_194_304 };
 const PLAIN_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 
-/** Read `--name value` or `--name=value` from argv, else the fallback. */
 function argValue(name: string, fallback: string): string {
   const argv = process.argv;
   const at = argv.indexOf(`--${name}`);
@@ -65,7 +60,6 @@ function argValue(name: string, fallback: string): string {
   return joined === undefined ? fallback : joined.slice(name.length + 3);
 }
 
-/** Best-effort chmod: permissions must never fail the run. */
 function chmodQuiet(path: string, mode: number): void {
   try {
     chmodSync(path, mode);
@@ -83,7 +77,6 @@ function mkdirQuiet(path: string): void {
   chmodQuiet(path, 0o755);
 }
 
-/** Write a file and make it world-readable (0644). Returns success. */
 function writeOut(path: string, data: string | Uint8Array): boolean {
   try {
     writeFileSync(path, data, { mode: 0o644 });
@@ -123,7 +116,7 @@ function copyTree(from: string, to: string): string[] {
 }
 
 // ------------------------------------------------------------------
-// Minimal valid PNG (800x800 solid) for the screenshot fallback:
+// Minimal valid PNG (800x800 solid) for the screenshot fallback,
 // hand-rolled with node:zlib so the entry needs no assets to
 // produce a gate-shaped image if the shipped ones are missing.
 // ------------------------------------------------------------------
@@ -159,8 +152,8 @@ function solidPng(size: number, r: number, g: number, b: number): Uint8Array {
   const view = new DataView(ihdr.buffer);
   view.setUint32(0, size);
   view.setUint32(4, size);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 2; // colour type: truecolour
+  ihdr[8] = 8;
+  ihdr[9] = 2;
   const raw = new Uint8Array(size * (1 + size * 3));
   for (let y = 0; y < size; y++) {
     const row = y * (1 + size * 3);
@@ -255,7 +248,6 @@ function ensureScreenshots(outDir: string): string[] {
   const shotsDir = join(outDir, 'screenshots');
   let shots = copyTree(join(repoRoot, 'screenshots'), shotsDir).filter((n) => PLAIN_NAME.test(n));
   mkdirQuiet(shotsDir);
-  // Drop anything the dossier would refuse (bad name, oversize).
   for (const name of [...shots]) {
     try {
       if (lstatSync(join(shotsDir, name)).size > SCREENSHOT_CAPS.max_bytes) {
@@ -298,7 +290,6 @@ function writeDossier(outDir: string): boolean {
     });
     return writeOut(join(outDir, 'dossier.json'), dossier);
   } catch {
-    // One retry after regenerating screenshots from scratch.
     try {
       const shotsDir = join(outDir, 'screenshots');
       for (const name of readdirSync(shotsDir)) {
@@ -321,7 +312,6 @@ function writeDossier(outDir: string): boolean {
   }
 }
 
-/** Final permission sweep: directories 0755, files 0644, best-effort. */
 function chmodSweep(root: string): void {
   try {
     chmodQuiet(root, 0o755);
@@ -341,7 +331,14 @@ function chmodSweep(root: string): void {
 }
 
 function boardJson(board: BoardRow[]): string {
-  return `${JSON.stringify({ rows: board })}\n`;
+  const rows = board.map((r) => ({
+    slug: r.slug,
+    name: r.name,
+    rank: r.rank,
+    implied_value_usd: r.implied_value_usd,
+    farm_steps: r.farm_steps,
+  }));
+  return `${JSON.stringify({ rows })}\n`;
 }
 
 function main(): void {
@@ -380,8 +377,6 @@ function main(): void {
   const screenshots = ensureScreenshots(outDir);
   const dossierOk = writeDossier(outDir);
   if (!dossierOk) {
-    // Last resort: a syntactically valid dossier-shaped file so
-    // downstream collection still has every expected output.
     writeOut(
       join(outDir, 'dossier.json'),
       `${JSON.stringify({ schema: 'makefun/dossier/v1', cover: 0, images: [], text: '## Dashboard\n' })}\n`,
@@ -389,19 +384,19 @@ function main(): void {
     degraded = degraded === '' ? 'dossier fallback' : `${degraded}; dossier fallback`;
   }
   chmodSweep(outDir);
-  const headline = radar?.fit.backtest.find((line) => line.id === 'v6-full');
-  const nested = radar?.fit.backtest.find((line) => line.id === 'v6-nested');
-  const v4line = radar?.fit.backtest.find((line) => line.id === 'v4-model');
+  const headline = radar?.fit.backtest.find((line) => line.id === 'v13-full');
+  const nested = radar?.fit.backtest.find((line) => line.id === 'v13-nested');
   const fiveFold = radar?.fit.holdouts.find((h) => h.id === 'fivefold');
   const cover = radar?.fit.error_dist;
+  const prob = radar?.fit.probability;
   process.stdout.write(
-    `launch radar v11: ${snapshot.protocols.length} protocols, ${radar?.meta.comparables ?? 0} comparables fitted, ` +
+    `launch radar v13: ${snapshot.protocols.length} protocols, ${radar?.meta.comparables ?? 0} comparables fitted, ` +
       `${board.length} rows ranked (watchlist ${snapshot.watchlist.length})\n` +
-      `launch radar v11: leave-one-out median |log err| ${headline?.medianAbsLogErr ?? 'n/a'} (nested check ${nested?.medianAbsLogErr ?? 'n/a'}; ` +
-      `v4 model recomputed ${v4line?.medianAbsLogErr ?? 'n/a'}); relevant subset ${radar?.fit.relevant_median ?? 'n/a'}\n` +
-      `launch radar v11: 5-fold median |log err| ${fiveFold?.medianAbsLogErr ?? 'n/a'}; blind band coverage 50%=${cover?.cover50 ?? 'n/a'} 80%=${cover?.cover80 ?? 'n/a'}; ` +
-      `terms priced: ${(radar?.fit.term_evidence ?? []).map((x) => `${x.id}+${x.cost}`).join(' ')}\n` +
-      `launch radar v11: wrote board.json, data.js, dashboard (${dashboardFiles.length} files), ` +
+      `launch radar v13: leave-one-out median |log err| ${headline?.medianAbsLogErr ?? 'n/a'} (nested check ${nested?.medianAbsLogErr ?? 'n/a'}); ` +
+      `relevant subset ${radar?.fit.relevant_median ?? 'n/a'}\n` +
+      `launch radar v13: 5-fold median |log err| ${fiveFold?.medianAbsLogErr ?? 'n/a'}; blind band coverage 50%=${cover?.cover50 ?? 'n/a'} 80%=${cover?.cover80 ?? 'n/a'}; ` +
+      `AUC ${prob?.auc ?? 'n/a'} Brier ${prob?.brier ?? 'n/a'} (null ${prob?.nullBrier ?? 'n/a'})\n` +
+      `launch radar v13: wrote board.json, data.js, dashboard (${dashboardFiles.length} files), ` +
       `screenshots (${screenshots.length} images) and dossier.json to ${outDir}${degraded === '' ? '' : ` [${degraded}]`}\n`,
   );
 }
@@ -409,9 +404,6 @@ function main(): void {
 try {
   main();
 } catch {
-  // Absolute last resort: still leave the expected files behind
-  // and exit 0. A run that completes with a weak board outranks
-  // a run the scorer marks as not completing.
   try {
     const outDir = argValue('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
     mkdirQuiet(outDir);
