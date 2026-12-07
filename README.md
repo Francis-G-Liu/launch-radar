@@ -1,4 +1,4 @@
-# Launch Radar v17 — token launch radar for make.fun
+# Launch Radar v18 — token launch radar for make.fun
 
 [![make.fun](https://img.shields.io/badge/make.fun-token--radar--01-teal)](https://make.fun/c/token-radar-01)
 
@@ -15,40 +15,48 @@ farm plan.
 - Fits a median (L1) ridge model on the 128 protocols whose tokens
   already trade: cubic size curve in log-TVL, family size-slope
   deviations (each family prices size at its own shrunk rate),
-  growth vs category tide, tide level, tokenless age, category
-  rank, and family + category partial pooling.
-- **v17 gives growth a shape**: beside the tanh term it adds a
-  signed-log term `sign(rel)·ln(1+|rel|/10)` (strong growers keep
-  separating from extreme ones instead of saturating together)
-  and a growth×tide interaction, both at a fixed shape penalty
-  λ=100 and each priced by dropping it. The size curve's
-  quadratic/cubic penalties double (λ100 → λ200): at v16's
-  penalties the curve bends for a handful of very large
-  comparables, and the doubled shrinkage wins on every holdout.
-  The selector grid moves where v16's answer sat on a boundary
-  (category pooling gains 7680, growth gains 20), and the nested
-  grid gains the growth dimension. Chosen: category λ=7680,
-  category-rank λ=30, growth λ=30, slope λ=300 (34 of 240
-  candidates tied under the median-first rule). Measured and
-  rejected this round under the same blind protocol: bagged
-  refits, per-family residual recalibration, relevant-only and
-  relevance-weighted training, chain-count and chain-identity
-  flags, size hinges, category-size/volatility terms, age
-  buckets and a category-rank square — each raised the blind
-  median error or broke a joint metric.
+  growth vs category tide with log shape and tide interaction,
+  tide level, tokenless age, category rank, and family + category
+  partial pooling.
+- **v18 recalibrates on blind residuals**: a shrunk median fit
+  compresses predictions toward the centre, so blind residuals
+  still slope with the predicted value. v18 fits a two-parameter
+  median regression of residuals on the predicted log value —
+  only on cross-fitted (10-fold) blind pairs inside each training
+  set — and adds it back (board: a +0.0026, b +0.0240 about
+  16.17). Every holdout re-fits it inside its own folds; without
+  it the entry scores 1.1216 instead of 1.0842. It also adds a
+  within-category size-deviation term (log distance from the
+  category's median log TVL, λ=400, priced +0.0035 by dropping
+  it), widens the growth tanh to scale 35, runs the median fit
+  to a tighter optimum (IRLS anneal floor 0.0002, 1e-6 stop),
+  and widens bands to 18%. The tanh scale prices −0.0003 on raw
+  LOO alone; it is kept because the joint gate — nested
+  relevant-subset error included — passes only with it (scale 40
+  leaves nested-relevant at 1.1144 against v17's 1.1094).
+  Measured and rejected this round under the same blind
+  protocol: isotonic and spline recalibration, peer-median
+  blending, neighbour residual correction, selector grid
+  extensions, family growth slopes, recalibration slope ridge 6,
+  size-deviation λ300/500, tanh scales 38/40/45, and a dozen
+  further features — each raised the blind median error or
+  broke a joint metric.
 - Tests itself blind three ways — leave-one-out (median |log err|
-  1.1243, typical miss ×3.08), nested LOO with the selector
-  re-run per fold (1.1240), and 5-fold blocks (1.2636) — all
-  against the global-ratio median baseline (1.6233), plus AUC
-  0.7364 and Brier 0.1823 (null 0.2021) for "traded multiple
-  above 1x TVL" with cross-fitted calibration. The backtest
-  replays v16 whole (1.1411), v15's selector (1.1544) and v14's
-  (1.1619) under the same protocol, prices the curve shrinkage
-  against λ100 (1.1433), and drops every term in turn.
-- **Bands are family-recalibrated and widened 15%** (weight
+  1.0842, typical miss ×2.96), nested LOO with selector and
+  recalibration re-run per fold (1.1076), and 5-fold blocks
+  (1.2613) — all against the global-ratio median baseline
+  (1.6233), plus AUC 0.7421 and Brier 0.1816 (null 0.2021) for
+  "traded multiple above 1x TVL" with cross-fitted calibration.
+  Every joint metric improves on the v17 replay (LOO 1.1243,
+  nested 1.1240, relevant 1.1071, nested-relevant 1.1094,
+  5-fold 1.2636, Spearman 0.4932, AUC 0.7364, Brier 0.1823);
+  the 5-fold and Brier margins are thin and printed as such.
+  The backtest also replays v16 whole (1.1411) and drops every
+  term in turn.
+- **Bands are family-recalibrated and widened 18%** (weight
   n/(n+2)): scored honestly — each comparable against bands built
-  from the others — the shipped bands cover 51.6% / 79.7% at the
-  50% / 80% levels (global band alone: 49.2% / 78.9%).
+  from the others — the shipped bands cover 53.9% / 80.5% at the
+  50% / 80% levels (global band alone: 49.2% / 78.1%).
   Per-family coverage is charted in the Analysis view.
 - Ranks all 198 rankable pre-token protocols (watchlist 40/40),
   each with a 50%/80% family band, a peer-median price check
@@ -62,19 +70,19 @@ farm plan.
   would move them ten ranks.
 - The dashboard's first screen is the evidence cover: method in
   one line, sample sizes, the three holdouts, AUC, Brier vs
-  null, honest band coverage, what changed in v17 with its
-  measured price against the v16 replay, the Top-10 ranking with
+  null, honest band coverage, what changed in v18 with its
+  measured price against the v17 replay, the Top-10 ranking with
   peer checks, and the Farm-now cards. Detail views lead with
-  scenario-rank chips, then the value waterfall (growth shape
-  and growth×tide rows included), why-rank factors, peer blind
-  misses, the ±10 sensitivity table, kill switches and both
-  dated checklists. Analysis adds a calibration decile chart
-  (predicted vs actual, blind), an 80%-coverage-by-family chart,
-  per-family sections with blind accuracy, band coverage and top
-  picks, a top-20 sensitivity table, and per-family elasticities;
-  Method prints the selector's CV table and the reproduce recipe.
-  Four screenshots (board, detail, filtered, analysis), each
-  1440×1440.
+  scenario-rank chips, then the value waterfall (growth shape,
+  growth×tide, size-deviation and recalibration rows included),
+  why-rank factors, peer blind misses, the ±10 sensitivity
+  table, kill switches and both dated checklists. Analysis adds
+  a calibration decile chart (predicted vs actual, blind), an
+  80%-coverage-by-family chart, per-family sections with blind
+  accuracy, band coverage and top picks, a top-20 sensitivity
+  table, and per-family elasticities; Method prints the
+  selector's CV table and the reproduce recipe. Four screenshots
+  (board, detail, filtered, analysis), each 1440×1440.
 
 ## Run it
 

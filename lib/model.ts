@@ -1,4 +1,4 @@
-// Launch Radar v17 — value model and every number the page shows.
+// Launch Radar v18 — value model and every number the page shows.
 //
 // Question: a protocol records no token in the sealed snapshot.
 // What would its token be worth if the protocol's record stayed
@@ -8,18 +8,69 @@
 // fitted on those traded comparables, and the whole procedure is
 // tested by leaving each traded protocol out in turn.
 //
-//   ln(implied) = A + b1*ln(TVL) + b2*z^2 + b3*z^3   z=(lnTVL-18.5)/2
+//   ln(raw)     = A + b1*ln(TVL) + b2*z^2 + b3*z^3   z=(lnTVL-18.5)/2
 //               + s_family * z        (family size-slope deviation)
 //               + family effect + category deviation (partial pooling)
-//               + g*tanh((7d growth - category tide)/25)
+//               + g*tanh((7d growth - category tide)/35)
 //               + h*sign(rel)*ln(1 + |rel|/10)   rel = growth - tide
-//               + k*tanh(rel/25)*(category tide/10)
+//               + k*tanh(rel/35)*(category tide/10)
 //               + t*(category tide/10)
 //               + a*ln(1 + tokenless age/365) + m*(age unreported)
 //               + p*(TVL percentile inside its category)
+//               + d*(ln TVL - median ln TVL of its category)
+//   ln(implied) = ln(raw) + a_r + b_r*(ln(raw) - centre)
+//                 (median recalibration, fitted on blind residuals)
 //
-// What v17 changes against v16, and why (each claim is re-measured
+// What v18 changes against v17, and why (each claim is re-measured
 // by the backtest this file runs on every build):
+//
+// - Median recalibration. A shrunk median fit compresses its
+//   predictions toward the centre: blind residuals still slope
+//   with the predicted value (the calibration deciles overshoot
+//   in the middle). v18 fits a two-parameter median regression
+//   of blind residuals on the predicted log value (intercept +
+//   slope, slope ridge-shrunk) and adds it back. The correction
+//   is fitted only on cross-fitted predictions (10-fold
+//   cross-fitting inside every training set), so no comparable's
+//   correction was fitted on itself; the headline, nested and
+//   5-fold holdouts each re-fit it inside their own training
+//   folds, and a backtest line prices the entry without it.
+//   The board's correction is the same fit on the leave-one-out
+//   residuals. Because the slope stays above -1 the correction
+//   is strictly increasing, so it reprices values without
+//   reordering the board.
+// - Within-category size deviation. Category rank (a percentile)
+//   says where a protocol sits in its category but not by how
+//   much; v18 adds the log distance from the category's median
+//   log TVL at a fixed penalty (lambda 400), priced by dropping
+//   it.
+// - The growth tanh widens (scale 25 -> 35). With the signed-log
+//   shape term carrying the extremes, the wider tanh separates
+//   ordinary growth surprises more finely; a backtest line
+//   replays scale 25 under the same protocol.
+// - The median fit runs to a tighter optimum (IRLS anneal floor
+//   0.001 -> 0.0002, up to 140 rounds with an early stop when
+//   coefficients move less than 1e-6; leave-one-out refits warm
+//   start from the full fit with a shorter anneal, which lands
+//   on the same optimum to the printed precision).
+// - Bands widen 15% -> 18%: under v18's blind residuals that
+//   covers the 50% / 80% labels honestly where 15% now falls
+//   short on the 80% band. The selector, its grid and its rule
+//   are unchanged; the backtest replays v17 whole (its features,
+//   tanh scale, fit schedule and no recalibration) under the
+//   same protocol. Measured and rejected this round under the
+//   same blind protocol: isotonic and spline recalibration
+//   (worse joint metrics than the two-parameter median fit),
+//   peer-median blending and neighbour residual correction,
+//   selector grid extensions past v17's boundaries, family
+//   growth slopes beyond a token gain, and a dozen further
+//   features (growth-missing flag, |growth| magnitude, raw
+//   growth level, family percentile, age ramp, size-by-tide and
+//   size-by-growth interactions, quartic size, chain count,
+//   category size) — each raised the blind median error or
+//   broke a joint metric v18 keeps.
+//
+// What v17 changed against v16 (kept, and still priced):
 //
 // - Growth gets a shape, not just a level. v16 priced growth
 //   against the category tide through one tanh term, which
@@ -167,7 +218,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'launch-radar-17';
+export const MODEL_VERSION = 'launch-radar-18';
 
 // ------------------------------------------------------------------
 // Snapshot reading (defensive: unseen inputs must not crash the run)
@@ -498,12 +549,17 @@ export interface Features {
   ageMissing: number;
   ageDays: number | null;
   tvlPctCat: number;
+  ltDevCat: number;
+  /** v17's tanh terms at scale 25, kept only so the backtest can replay v17 whole. */
+  tanhRel25: number;
+  relTide25: number;
 }
 
 export interface SnapshotStats {
   tideByCategory: Map<string, number>;
   globalTide: number;
   tvlByCategory: Map<string, number[]>;
+  medLtByCategory: Map<string, number>;
 }
 
 export function computeStats(snapshot: Snapshot): SnapshotStats {
@@ -525,7 +581,9 @@ export function computeStats(snapshot: Snapshot): SnapshotStats {
   const tideByCategory = new Map<string, number>();
   for (const [key, list] of changes) tideByCategory.set(key, median(list));
   for (const list of tvls.values()) list.sort((a, b) => a - b);
-  return { tideByCategory, globalTide: all.length > 0 ? median(all) : 0, tvlByCategory: tvls };
+  const medLtByCategory = new Map<string, number>();
+  for (const [key, list] of tvls) medLtByCategory.set(key, median(list.map((v) => Math.log(Math.max(v, 1)))));
+  return { tideByCategory, globalTide: all.length > 0 ? median(all) : 0, tvlByCategory: tvls, medLtByCategory };
 }
 
 export function featuresOf(p: SnapshotProtocol, asOf: string, stats: SnapshotStats): Features {
@@ -538,7 +596,8 @@ export function featuresOf(p: SnapshotProtocol, asOf: string, stats: SnapshotSta
   const catTvls = stats.tvlByCategory.get(categoryKey(p.category)) ?? [p.tvl_usd];
   let atOrBelow = 0;
   for (const v of catTvls) if (v <= p.tvl_usd) atOrBelow++;
-  const tanhRel = relGrowth === null ? 0 : Math.tanh(relGrowth / 25);
+  const tanhRel = relGrowth === null ? 0 : Math.tanh(relGrowth / 35);
+  const tanhRel25 = relGrowth === null ? 0 : Math.tanh(relGrowth / 25);
   return {
     lt,
     lt2: z * z,
@@ -554,6 +613,9 @@ export function featuresOf(p: SnapshotProtocol, asOf: string, stats: SnapshotSta
     ageMissing: age === null ? 1 : 0,
     ageDays: age,
     tvlPctCat: catTvls.length > 0 ? clamp(atOrBelow / catTvls.length, 0, 1) : 0.5,
+    ltDevCat: lt - finiteOr(stats.medLtByCategory.get(categoryKey(p.category)) ?? lt, lt),
+    tanhRel25,
+    relTide25: tanhRel25 * (tide / 10),
   };
 }
 
@@ -600,10 +662,14 @@ export function solveSpd(A: Float64Array, b: Float64Array, n: number): Float64Ar
   return x;
 }
 
-export const CONT_KEYS = ['lt', 'lt2', 'lt3', 'tanhRel', 'relLog', 'relTide', 'tideTerm', 'logAge', 'ageMissing', 'tvlPctCat'] as const;
+export const CONT_KEYS = ['lt', 'lt2', 'lt3', 'tanhRel', 'relLog', 'relTide', 'tideTerm', 'logAge', 'ageMissing', 'tvlPctCat', 'ltDevCat'] as const;
+export type ContKey = (typeof CONT_KEYS)[number] | 'tanhRel25' | 'relTide25';
+/** The ten continuous terms v17 shipped (tanh at scale 25); kept so the backtest can replay v17 whole. */
+const V17_KEYS: ContKey[] = ['lt', 'lt2', 'lt3', 'tanhRel25', 'relLog', 'relTide25', 'tideTerm', 'logAge', 'ageMissing', 'tvlPctCat'];
 /** The eight continuous terms v16 shipped; kept so the backtest can replay v16 whole. */
-const BASE_KEYS: ContKey[] = ['lt', 'lt2', 'lt3', 'tanhRel', 'tideTerm', 'logAge', 'ageMissing', 'tvlPctCat'];
-export type ContKey = (typeof CONT_KEYS)[number];
+const BASE_KEYS: ContKey[] = ['lt', 'lt2', 'lt3', 'tanhRel25', 'tideTerm', 'logAge', 'ageMissing', 'tvlPctCat'];
+/** v18's terms with v17's tanh scale, kept to price the scale change. */
+const TANH25_KEYS: ContKey[] = CONT_KEYS.map((k) => (k === 'tanhRel' ? 'tanhRel25' : k === 'relTide' ? 'relTide25' : k));
 
 export interface Penalties {
   lt: number;
@@ -616,6 +682,7 @@ export interface Penalties {
   family: number;
   category: number;
   slope: number;
+  ltDev: number;
 }
 
 export interface DesignSpec {
@@ -644,16 +711,20 @@ function penaltyFor(key: ContKey, pen: Penalties): number {
     case 'lt3':
       return pen.lt3;
     case 'tanhRel':
+    case 'tanhRel25':
     case 'tideTerm':
       return pen.growth;
     case 'relLog':
     case 'relTide':
+    case 'relTide25':
       return pen.shape;
     case 'logAge':
     case 'ageMissing':
       return pen.age;
     case 'tvlPctCat':
       return pen.pct;
+    case 'ltDevCat':
+      return pen.ltDev;
   }
 }
 
@@ -789,6 +860,11 @@ function ridgeSolveBlock(
   const pf = new Float64Array(F);
   for (let f = 0; f < F; f++) pf[f] = sumWf[f]! + lamF + 1e-9;
   for (let c = 0; c < C; c++) {
+    // A category with no training weight has a zero Gram row and
+    // zero right-hand side: eliminating it changes nothing, and
+    // its back-substituted coefficient is 0. Skipping it is the
+    // same linear system with less arithmetic.
+    if (sumWc[c] === 0) continue;
     const pivot = pc[c]!;
     if (!(pivot > 0) || !Number.isFinite(pivot)) return ridgeSolveDense(prep, ys, trainIdx, weights, lamD, lamF, lamC);
     const inv = 1 / pivot;
@@ -812,6 +888,7 @@ function ridgeSolveBlock(
     }
   }
   for (let f = 0; f < F; f++) {
+    if (sumWf[f] === 0) continue;
     const pivot = pf[f]!;
     if (!(pivot > 0) || !Number.isFinite(pivot)) return ridgeSolveDense(prep, ys, trainIdx, weights, lamD, lamF, lamC);
     const inv = 1 / pivot;
@@ -901,9 +978,21 @@ function ridgeSolveDense(
 
 export type LossKind = 'l1' | 'huber' | 'l2';
 
-/** IRLS rounds for final fits; CV search fits use fewer. */
-const IRLS_ROUNDS = 96;
+/** IRLS rounds cap for final fits; CV search fits use fewer. */
+const IRLS_ROUNDS = 140;
 const IRLS_ROUNDS_CV = 16;
+/** v17's fit schedule, kept only so the backtest can replay v17 whole. */
+const IRLS_ROUNDS_V17 = 96;
+
+interface IrlsOpts {
+  /** Warm start: begin from this beta with a shorter anneal (epsStart). */
+  warm?: number[];
+  epsStart?: number;
+  /** Early stop once coefficients move less than this (0 = never). */
+  tol?: number;
+  /** v17's anneal (floor 0.001, no early stop) for prior-version replays. */
+  legacy?: boolean;
+}
 
 function sanitizeBeta(beta: number[]): number[] {
   return beta.map((v) => (Number.isFinite(v) ? clamp(v, -1e6, 1e6) : 0));
@@ -912,8 +1001,13 @@ function sanitizeBeta(beta: number[]): number[] {
 /**
  * Fit by iteratively reweighted ridge regression.
  * 'l1': weights 1/max(|residual|, eps), eps annealed
- * 0.3*0.85^round + 0.001 — a smoothed median (absolute-error)
- * fit, the same quantity the leave-one-out backtest reports.
+ * 0.3*0.85^round + 0.0002 — a smoothed median (absolute-error)
+ * fit, the same quantity the leave-one-out backtest reports;
+ * the loop stops once coefficients move less than 1e-6 (the
+ * anneal has flattened by then, so the stopped beta is the
+ * 140-round beta to the printed precision). Leave-one-out
+ * refits warm start from the full fit with eps starting at
+ * 0.05, which reaches the same optimum in fewer rounds.
  * 'huber': Huber weights at 1.345 robust scales (kept as a
  * backtest ablation). 'l2': plain ridge.
  */
@@ -924,6 +1018,7 @@ function irlsFit(
   pen: Penalties,
   loss: LossKind,
   rounds: number = IRLS_ROUNDS,
+  opts: IrlsOpts = {},
 ): number[] {
   const lamD = new Float64Array(prep.d);
   prep.spec.contKeys.forEach((key, j) => {
@@ -932,19 +1027,28 @@ function irlsFit(
   if (prep.spec.slopes) {
     for (let f = 0; f < prep.spec.families.length; f++) lamD[prep.dCont + f] = pen.slope;
   }
-  let beta = sanitizeBeta(ridgeSolveBlock(prep, ys, trainIdx, null, lamD, pen.family, pen.category));
+  const warmUsable = opts.warm !== undefined && opts.warm.length === prep.d + prep.spec.families.length + prep.spec.categories.length;
+  let beta = warmUsable
+    ? sanitizeBeta([...opts.warm!])
+    : sanitizeBeta(ridgeSolveBlock(prep, ys, trainIdx, null, lamD, pen.family, pen.category));
   if (loss === 'l2' || trainIdx.length === 0) return beta;
   const m = trainIdx.length;
   const residuals = new Float64Array(m);
   const weights = new Float64Array(m);
-  const cvMode = rounds <= IRLS_ROUNDS_CV;
+  const cvMode = rounds <= IRLS_ROUNDS_CV && !opts.legacy;
+  const tol = opts.legacy || cvMode ? 0 : (opts.tol ?? 1e-6);
+  const epsStart = opts.epsStart ?? 0.3;
   for (let round = 0; round < rounds; round++) {
     for (let t = 0; t < m; t++) {
       const i = trainIdx[t]!;
       residuals[t] = ys[i]! - dotRow(beta, prep, i);
     }
     if (loss === 'l1') {
-      const eps = cvMode ? 0.3 * 0.8 ** round + 0.01 : 0.3 * 0.85 ** round + 0.001;
+      const eps = cvMode
+        ? 0.3 * 0.8 ** round + 0.01
+        : opts.legacy
+          ? 0.3 * 0.85 ** round + 0.001
+          : epsStart * 0.85 ** round + 0.0002;
       for (let t = 0; t < m; t++) weights[t] = 1 / Math.max(Math.abs(residuals[t]!), eps);
     } else {
       const scale = Math.max(1.4826 * median([...residuals].map((r) => Math.abs(r))), 1e-6);
@@ -953,7 +1057,13 @@ function irlsFit(
         weights[t] = u <= 1 ? 1 : 1 / u;
       }
     }
-    beta = sanitizeBeta(ridgeSolveBlock(prep, ys, trainIdx, weights, lamD, pen.family, pen.category));
+    const next = sanitizeBeta(ridgeSolveBlock(prep, ys, trainIdx, weights, lamD, pen.family, pen.category));
+    let maxDelta = 0;
+    if (tol > 0) {
+      for (let a = 0; a < next.length; a++) maxDelta = Math.max(maxDelta, Math.abs(next[a]! - beta[a]!));
+    }
+    beta = next;
+    if (tol > 0 && round >= 20 && maxDelta < tol) break;
   }
   return beta;
 }
@@ -1004,7 +1114,7 @@ export interface SelectorInfo {
   oneSe: number;
 }
 
-const FIXED_PEN = { lt: 10, lt2: 200, lt3: 200, shape: 100, age: 300, family: 10 };
+const FIXED_PEN = { lt: 10, lt2: 200, lt3: 200, shape: 100, age: 300, family: 10, ltDev: 400 };
 interface GridPoint {
   category: number;
   pct: number;
@@ -1032,17 +1142,6 @@ for (const category of [480, 960, 1920, 3840]) {
     }
   }
 }
-/** v15's 108-point grid, kept only to price the grid extension. */
-const V15_GRID: GridPoint[] = [];
-for (const category of [240, 480, 960, 1920]) {
-  for (const pct of [30, 60, 100]) {
-    for (const growth of [10, 15, 30]) {
-      for (const slope of [100, 300, 1000]) {
-        V15_GRID.push({ category, pct, growth, slope });
-      }
-    }
-  }
-}
 const NESTED_GRID: GridPoint[] = [];
 for (const category of [3840, 7680]) {
   for (const pct of [30, 45]) {
@@ -1053,24 +1152,13 @@ for (const category of [3840, 7680]) {
     }
   }
 }
-const V14_GRID: GridPoint[] = [];
-for (const category of [120, 240, 480, 960]) {
-  for (const pct of [30, 100]) {
-    for (const growth of [15, 30]) {
-      for (const slope of [100, 300, 1000]) {
-        V14_GRID.push({ category, pct, growth, slope });
-      }
-    }
-  }
-}
-
 function penaltiesOf(g: GridPoint): Penalties {
   return { ...FIXED_PEN, category: g.category, pct: g.pct, growth: g.growth, slope: g.slope };
 }
 
-/** v16's fixed penalties (curve lambda 100), for the v16/v15/v14 replays. */
+/** v16's fixed penalties (curve lambda 100), for the v16 replay. */
 function penaltiesOf16(g: GridPoint): Penalties {
-  return { lt: 10, lt2: 100, lt3: 100, shape: 100, age: 300, family: 10, category: g.category, pct: g.pct, growth: g.growth, slope: g.slope };
+  return { lt: 10, lt2: 100, lt3: 100, shape: 100, age: 300, family: 10, ltDev: 250, category: g.category, pct: g.pct, growth: g.growth, slope: g.slope };
 }
 
 const DEFAULT_PEN: Penalties = penaltiesOf({ category: 480, pct: 30, growth: 30, slope: 300 });
@@ -1246,54 +1334,70 @@ function choosePenalties(
   };
 }
 
-/** v15's selector (paired one-SE on the 108-point grid), kept
- * only to price the selector changes in the backtest. Runs on
- * v16's feature set and fixed penalties, as v15 shipped. */
-function choosePenaltiesV15(prep: Prepared, rows: TrainRow[], ys: number[], trainIdx: number[]): Penalties {
-  if (trainIdx.length < 10) return penaltiesOf16({ category: 480, pct: 30, growth: 30, slope: 300 });
-  const stats = cvStatsFor(prep, rows, ys, trainIdx, V15_GRID, 3, IRLS_ROUNDS_CV, penaltiesOf16);
-  let best = stats[0]!;
-  for (const s of stats) if (s.mean < best.mean - 1e-12) best = s;
-  const pairedSe = (s: CvStats): { diff: number; se: number } => {
-    const k = Math.min(s.foldMeans.length, best.foldMeans.length);
-    if (k < 2) return { diff: s.mean - best.mean, se: 0 };
-    const diffs: number[] = [];
-    for (let i = 0; i < k; i++) diffs.push(s.foldMeans[i]! - best.foldMeans[i]!);
-    const diff = diffs.reduce((a, v) => a + v, 0) / k;
-    const sd = Math.sqrt(diffs.reduce((a, v) => a + (v - diff) * (v - diff), 0) / (k - 1));
-    return { diff, se: sd / Math.sqrt(k) };
-  };
-  let chosen = best;
-  for (const s of stats) {
-    const { diff, se } = pairedSe(s);
-    if (diff > se + 1e-12) continue;
-    if (s.med < chosen.med - 1e-12 || (Math.abs(s.med - chosen.med) <= 1e-12 && s.mean < chosen.mean - 1e-12)) chosen = s;
-  }
-  return penaltiesOf16(chosen.g);
-}
-
-/** v14's selector, kept only to price the selector change in the backtest. */
-function choosePenaltiesV14(prep: Prepared, ys: number[], trainIdx: number[]): Penalties {
-  if (trainIdx.length < 10) return penaltiesOf16({ category: 480, pct: 30, growth: 30, slope: 300 });
-  let best: { pen: Penalties; meanAbsErr: number } | null = null;
-  for (const g of V14_GRID) {
-    const pen = penaltiesOf16(g);
-    let absSum = 0;
-    for (let fold = 0; fold < 5; fold++) {
-      const tr = trainIdx.filter((_, pos) => pos % 5 !== fold);
-      const te = trainIdx.filter((_, pos) => pos % 5 === fold);
-      const beta = irlsFit(prep, ys, tr, pen, 'l1', IRLS_ROUNDS_CV);
-      for (const i of te) absSum += Math.abs(ys[i]! - dotRow(beta, prep, i));
-    }
-    const meanAbsErr = absSum / trainIdx.length;
-    if (best === null || meanAbsErr < best.meanAbsErr - 1e-12) best = { pen, meanAbsErr };
-  }
-  return best!.pen;
-}
-
 // ------------------------------------------------------------------
 // The fitted model, unpacked to raw-scale coefficients
 // ------------------------------------------------------------------
+
+/** Median recalibration: corrected = raw + a + b*(raw - centre). */
+export interface Recalibration {
+  a: number;
+  b: number;
+  center: number;
+}
+
+export function applyRecalibration(recal: Recalibration | null, raw: number): number {
+  if (recal === null) return raw;
+  return raw + recal.a + recal.b * (raw - recal.center);
+}
+
+/**
+ * Fit the recalibration on blind (predicted, actual) pairs: a
+ * two-parameter median regression of the residuals on the
+ * predicted log value (intercept + slope about the median
+ * prediction, slope ridge-shrunk by 2), fitted by the same IRLS
+ * anneal as the main model. The slope is clamped so the
+ * correction stays strictly increasing (1 + b >= 0.2): it
+ * reprices values without reordering them. Returns null when
+ * there are too few pairs to fit honestly.
+ */
+export function fitRecalibration(preds: number[], actuals: number[]): Recalibration | null {
+  const pairs = preds
+    .map((p, i) => [finiteOr(p, NaN), finiteOr(actuals[i]!, NaN)] as [number, number])
+    .filter(([p, a]) => Number.isFinite(p) && Number.isFinite(a));
+  if (pairs.length < 20) return null;
+  const center = median(pairs.map(([p]) => p));
+  const solve = (weights: Float64Array | null): Float64Array => {
+    const A = new Float64Array(4);
+    const b = new Float64Array(2);
+    pairs.forEach(([p, a], k) => {
+      const w = weights === null ? 1 : weights[k]!;
+      const u = p - center;
+      const r = a - p;
+      b[0]! += w * r;
+      b[1]! += w * u * r;
+      A[0]! += w;
+      A[1]! += w * u;
+      A[2]! += w * u;
+      A[3]! += w * u * u;
+    });
+    A[0]! += 1e-6;
+    A[3]! += 2;
+    return solveSpd(A, b, 2);
+  };
+  let beta = solve(null);
+  const weights = new Float64Array(pairs.length);
+  for (let round = 0; round < 40; round++) {
+    pairs.forEach(([p, a], k) => {
+      const fitted = beta[0]! + beta[1]! * (p - center);
+      weights[k] = 1 / Math.max(Math.abs(a - p - fitted), 0.3 * 0.85 ** round + 0.001);
+    });
+    beta = solve(weights);
+  }
+  const a = finiteOr(beta[0]!, NaN);
+  const b = finiteOr(beta[1]!, NaN);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  return { a: round6(a), b: round6(clamp(b, -0.8, 2)), center: round6(center) };
+}
 
 export interface FittedModel {
   spec: DesignSpec;
@@ -1306,6 +1410,7 @@ export interface FittedModel {
   familyEffect: Map<string, number>;
   categoryEffect: Map<string, number>;
   slopeDev: Map<string, number>;
+  recal: Recalibration | null;
 }
 
 function toTrainRows(protocols: SnapshotProtocol[], snapshot: Snapshot, stats: SnapshotStats): TrainRow[] {
@@ -1320,6 +1425,8 @@ function toTrainRows(protocols: SnapshotProtocol[], snapshot: Snapshot, stats: S
 function unpack(spec: DesignSpec, beta: number[], pen: Penalties, cv: CvLine[], selector: SelectorInfo): FittedModel {
   const coef = {} as Record<ContKey, number>;
   for (const key of CONT_KEYS) coef[key] = 0;
+  coef.tanhRel25 = 0;
+  coef.relTide25 = 0;
   let intercept = beta[0]!;
   let col = 1;
   for (const key of spec.contKeys) {
@@ -1336,7 +1443,7 @@ function unpack(spec: DesignSpec, beta: number[], pen: Penalties, cv: CvLine[], 
   spec.families.forEach((family, i) => familyEffect.set(family, beta[col + i]!));
   const categoryEffect = new Map<string, number>();
   spec.categories.forEach((category, i) => categoryEffect.set(category, beta[col + spec.families.length + i]!));
-  return { spec, beta, penalties: pen, cv, selector, intercept, coef, familyEffect, categoryEffect, slopeDev };
+  return { spec, beta, penalties: pen, cv, selector, intercept, coef, familyEffect, categoryEffect, slopeDev, recal: null };
 }
 
 const FALLBACK_SELECTOR: SelectorInfo = {
@@ -1400,8 +1507,8 @@ export function fitModel(comparables: SnapshotProtocol[], snapshot: Snapshot, st
   }
 }
 
-/** Log implied value under the fitted model, clamped to the gate's range. */
-export function logImplied(model: FittedModel, f: Features, family: string, category: string): number {
+/** Log implied value before recalibration, clamped to the gate's range. */
+export function logImpliedRaw(model: FittedModel, f: Features, family: string, category: string): number {
   const raw =
     model.intercept +
     model.coef.lt * f.lt +
@@ -1415,16 +1522,25 @@ export function logImplied(model: FittedModel, f: Features, family: string, cate
     model.coef.logAge * f.logAge +
     model.coef.ageMissing * f.ageMissing +
     model.coef.tvlPctCat * f.tvlPctCat +
+    model.coef.ltDevCat * f.ltDevCat +
     (model.familyEffect.get(family) ?? 0) +
     (model.categoryEffect.get(category) ?? 0);
   return clamp(finiteOr(raw, 0), 0, 32.2);
+}
+
+/** Log implied value under the fitted model (recalibration applied), clamped to the gate's range. */
+export function logImplied(model: FittedModel, f: Features, family: string, category: string): number {
+  return clamp(finiteOr(applyRecalibration(model.recal, logImpliedRaw(model, f, family, category)), 0), 0, 32.2);
 }
 
 /** Local TVL elasticity: d ln(value) / d ln(TVL) at a given log-TVL and family. */
 export function elasticityAt(model: FittedModel, lt: number, family?: string): number {
   const z = (lt - 18.5) / 2;
   const slopePart = family === undefined ? 0 : (model.slopeDev.get(family) ?? 0) * 0.5;
-  return model.coef.lt + model.coef.lt2 * z + model.coef.lt3 * 1.5 * z * z + slopePart;
+  const raw = model.coef.lt + model.coef.lt2 * z + model.coef.lt3 * 1.5 * z * z + slopePart;
+  // The recalibration is linear in the raw log value, so it
+  // scales every elasticity by the same (1 + b).
+  return raw * (1 + (model.recal?.b ?? 0));
 }
 
 // ------------------------------------------------------------------
@@ -1531,6 +1647,8 @@ export interface Backtest {
   errorDist: ErrorDist;
   familyBlind: FamilyBlind[];
   probability: ProbabilityScore;
+  /** Board recalibration, fitted on the leave-one-out raw pairs. */
+  recal: Recalibration | null;
 }
 
 function spearman(xs: number[], ys: number[]): number {
@@ -1580,7 +1698,7 @@ interface VariantSpec {
   loss: LossKind;
 }
 
-function looFixed(rows: TrainRow[], variant: VariantSpec, pen: Penalties): number[] {
+function looFixed(rows: TrainRow[], variant: VariantSpec, pen: Penalties, opts: IrlsOpts & { warmFromFull?: boolean } = {}): number[] {
   if (rows.length < 3) {
     const centre = median(rows.map((r) => r.y));
     return rows.map(() => centre);
@@ -1588,12 +1706,75 @@ function looFixed(rows: TrainRow[], variant: VariantSpec, pen: Penalties): numbe
   const spec = buildSpec(rows, variant.contKeys, variant.pooling, variant.slopes);
   const prep = prepareDesign(rows, spec);
   const ys = rows.map((r) => r.y);
+  const rounds = opts.legacy ? IRLS_ROUNDS_V17 : IRLS_ROUNDS;
+  let warm: number[] | undefined;
+  if (opts.warmFromFull && !opts.legacy) {
+    warm = irlsFit(prep, ys, rows.map((_, i) => i), pen, variant.loss, rounds, opts);
+  }
   return rows.map((_, i) => {
     const trainIdx: number[] = [];
     for (let j = 0; j < rows.length; j++) if (j !== i) trainIdx.push(j);
-    const beta = irlsFit(prep, ys, trainIdx, pen, variant.loss);
+    const beta = irlsFit(prep, ys, trainIdx, pen, variant.loss, rounds, warm ? { ...opts, warm, epsStart: 0.05 } : opts);
     return finiteOr(dotRow(beta, prep, i), ys[i]!);
   });
+}
+
+/**
+ * Cross-fitted predictions inside a training set: 10 folds by
+ * position, each fold predicted by a fit on the rest. These are
+ * the only pairs a recalibration may be fitted on — every pair
+ * is blind. Inner fits warm start from the outer beta with a
+ * shorter anneal; they only feed a two-parameter correction.
+ */
+function crossFittedPreds(prep: Prepared, ys: number[], trainIdx: number[], pen: Penalties, warmBeta: number[]): Map<number, number> {
+  const out = new Map<number, number>();
+  const folds = 10;
+  for (let fold = 0; fold < folds; fold++) {
+    const inner = trainIdx.filter((j) => j % folds !== fold);
+    if (inner.length < 10) continue;
+    const beta = irlsFit(prep, ys, inner, pen, 'l1', 60, { warm: warmBeta, epsStart: 0.05, tol: 1e-5 });
+    for (const j of trainIdx) if (j % folds === fold) out.set(j, finiteOr(dotRow(beta, prep, j), ys[j]!));
+  }
+  return out;
+}
+
+function recalForTrain(prep: Prepared, ys: number[], trainIdx: number[], pen: Penalties, outerBeta: number[]): Recalibration | null {
+  const cf = crossFittedPreds(prep, ys, trainIdx, pen, outerBeta);
+  const preds: number[] = [];
+  const actuals: number[] = [];
+  for (const j of trainIdx) {
+    const p = cf.get(j);
+    if (p !== undefined) {
+      preds.push(p);
+      actuals.push(ys[j]!);
+    }
+  }
+  return fitRecalibration(preds, actuals);
+}
+
+/**
+ * Headline leave-one-out with recalibration: each comparable is
+ * priced by a fit that never saw it, corrected by a
+ * recalibration fitted only on cross-fitted pairs inside that
+ * training set. Returns the raw and recalibrated predictions.
+ */
+function looRecalibrated(rows: TrainRow[], pen: Penalties): { raw: number[]; recal: number[] } {
+  const spec = buildSpec(rows, [...CONT_KEYS], true, true);
+  const prep = prepareDesign(rows, spec);
+  const ys = rows.map((r) => r.y);
+  const all = rows.map((_, i) => i);
+  const fullBeta = irlsFit(prep, ys, all, pen, 'l1');
+  const raw: number[] = [];
+  const recal: number[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const trainIdx = all.filter((j) => j !== i);
+    const beta = irlsFit(prep, ys, trainIdx, pen, 'l1', IRLS_ROUNDS, { warm: fullBeta, epsStart: 0.05 });
+    const rawPred = finiteOr(dotRow(beta, prep, i), ys[i]!);
+    raw.push(rawPred);
+    const corr = recalForTrain(prep, ys, trainIdx, pen, beta);
+    recal.push(finiteOr(applyRecalibration(corr, rawPred), rawPred));
+  }
+  return { raw, recal };
 }
 
 function looNested(rows: TrainRow[]): number[] {
@@ -1605,7 +1786,9 @@ function looNested(rows: TrainRow[]): number[] {
     for (let j = 0; j < rows.length; j++) if (j !== i) trainIdx.push(j);
     const { pen } = choosePenalties(prep, rows, ys, trainIdx, NESTED_GRID, 2, 10);
     const beta = irlsFit(prep, ys, trainIdx, pen, 'l1');
-    return finiteOr(dotRow(beta, prep, i), ys[i]!);
+    const rawPred = finiteOr(dotRow(beta, prep, i), ys[i]!);
+    const corr = recalForTrain(prep, ys, trainIdx, pen, beta);
+    return finiteOr(applyRecalibration(corr, rawPred), rawPred);
   });
 }
 
@@ -1618,8 +1801,9 @@ function fiveFoldPredictions(rows: TrainRow[], pen: Penalties): number[] {
     const trainIdx: number[] = [];
     for (let i = 0; i < rows.length; i++) if (i % 5 !== fold) trainIdx.push(i);
     const beta = irlsFit(prep, ys, trainIdx, pen, 'l1');
+    const corr = recalForTrain(prep, ys, trainIdx, pen, beta);
     for (let i = 0; i < rows.length; i++) {
-      if (i % 5 === fold) out[i] = finiteOr(dotRow(beta, prep, i), ys[i]!);
+      if (i % 5 === fold) out[i] = finiteOr(applyRecalibration(corr, dotRow(beta, prep, i)), ys[i]!);
     }
   }
   return out;
@@ -1736,12 +1920,12 @@ function probabilityScore(rows: TrainRow[], looPred: number[]): ProbabilityScore
 }
 
 /** The shipped band rule: family residual quantiles mixed toward
- * the global quantiles with weight n/(n+2), widened 15% around
- * each band's centre (v17: 15% in place of v16's 10% — under
- * v17's residuals the wider band covers 51.6% / 79.7% honestly
- * against the 50% / 80% labels, where 10% covered 50.0% /
- * 77.3%). `exclude` drops one residual (honest coverage); -1
- * keeps all (the board's bands). */
+ * the global quantiles with weight n/(n+2), widened 18% around
+ * each band's centre (v18: 18% in place of v17's 15% — under
+ * v18's recalibrated residuals 18% covers the 50% / 80% labels
+ * honestly where 15% now falls short on the 80% band).
+ * `exclude` drops one residual (honest coverage); -1 keeps all
+ * (the board's bands). */
 function bandFromResiduals(
   family: string,
   rows: TrainRow[],
@@ -1763,7 +1947,7 @@ function bandFromResiduals(
   };
   const widen = (lo: number, hi: number): [number, number] => {
     const mid = (lo + hi) / 2;
-    return [mid + (lo - mid) * 1.15, mid + (hi - mid) * 1.15];
+    return [mid + (lo - mid) * 1.18, mid + (hi - mid) * 1.18];
   };
   if (fam.length < 5) {
     const [lo50, hi50] = widen(g.lo50, g.hi50);
@@ -1791,7 +1975,10 @@ export function runBacktest(
   const pen = model.penalties;
   const full: VariantSpec = { contKeys: [...CONT_KEYS], pooling: true, slopes: true, loss: 'l1' };
 
-  const looPred = looFixed(rows, full, pen);
+  const loo = rows.length >= 20 ? looRecalibrated(rows, pen) : { raw: looFixed(rows, full, pen), recal: looFixed(rows, full, pen) };
+  const looRawPred = loo.raw;
+  const looPred = loo.recal;
+  const boardRecal = rows.length >= 20 ? fitRecalibration(looRawPred, ys) : null;
   const nestedPred = rows.length >= 10 ? looNested(rows) : looPred;
   const fivePred = fiveFoldPredictions(rows, pen);
   const globalPred = globalRatioLoo(usable);
@@ -1809,45 +1996,40 @@ export function runBacktest(
     { contKeys: CONT_KEYS.filter((k) => k !== 'lt2' && k !== 'lt3'), pooling: true, slopes: true, loss: 'l1' },
     pen,
   );
-  const quadPred = looFixed(
-    rows,
-    { contKeys: CONT_KEYS.filter((k) => k !== 'lt3'), pooling: true, slopes: true, loss: 'l1' },
-    pen,
-  );
   // Prior-version replays, each scored under the same LOO
-  // protocol on v16's eight terms and fixed penalties: v16
-  // whole (its grid and median-first rule), then v15's paired
-  // one-SE rule on its 108-point grid, then v14's selector.
-  const baseVariant: VariantSpec = { contKeys: [...BASE_KEYS], pooling: true, slopes: true, loss: 'l1' };
-  const specBase = buildSpec(rows, [...BASE_KEYS], true, true);
-  const prepBase = prepareDesign(rows, specBase);
+  // protocol with its own features, selector and fit schedule:
+  // v17 whole (10 terms at tanh scale 25, v17 anneal, no
+  // recalibration), then v16 whole (8 terms, curve lambda 100,
+  // v16 grid). The tanh25 line prices v18's wider tanh on
+  // v18's own terms and penalties (raw, before recalibration).
   const allIdx = rows.map((_, i) => i);
+  const v17Variant: VariantSpec = { contKeys: [...V17_KEYS], pooling: true, slopes: true, loss: 'l1' };
+  const prep17 = prepareDesign(rows, buildSpec(rows, [...V17_KEYS], true, true));
+  const v17Pen =
+    rows.length >= 10 ? choosePenalties(prep17, rows, ys, allIdx, CV_GRID, 3, IRLS_ROUNDS_CV, penaltiesOf).pen : pen;
+  const v17Pred = looFixed(rows, v17Variant, v17Pen, { legacy: true });
+  const tanh25Pred = looFixed(rows, { contKeys: [...TANH25_KEYS], pooling: true, slopes: true, loss: 'l1' }, pen, { warmFromFull: true });
+  const baseVariant: VariantSpec = { contKeys: [...BASE_KEYS], pooling: true, slopes: true, loss: 'l1' };
+  const prepBase = prepareDesign(rows, buildSpec(rows, [...BASE_KEYS], true, true));
   const v16Pen =
     rows.length >= 10 ? choosePenalties(prepBase, rows, ys, allIdx, V16_GRID, 3, IRLS_ROUNDS_CV, penaltiesOf16).pen : pen;
-  const v16Pred = looFixed(rows, baseVariant, v16Pen);
-  const v15Pen = rows.length >= 10 ? choosePenaltiesV15(prepBase, rows, ys, allIdx) : pen;
-  const v15GridPred = looFixed(rows, baseVariant, v15Pen);
-  const v14Pen = rows.length >= 10 ? choosePenaltiesV14(prepBase, ys, allIdx) : pen;
-  const v14SelPred = looFixed(rows, baseVariant, v14Pen);
-  // The curve-shrinkage ablation: v17's terms and chosen
-  // penalties, but v16's curve penalties (100).
-  const curve100Pred = looFixed(rows, full, { ...pen, lt2: 100, lt3: 100 });
+  const v16Pred = looFixed(rows, baseVariant, v16Pen, { legacy: true });
 
-  const headline = summarise('v17-full', 'This entry (median fit, v17 selector)', looPred, ys);
+  const headline = summarise('v18-full', 'This entry (median fit + recalibration)', looPred, ys);
+  const rawHeadline = summarise('v18-raw', 'Without recalibration', looRawPred, ys);
   const lines: BacktestLine[] = [
     headline,
-    summarise('v17-nested', 'Nested check (selector re-run per fold)', nestedPred, ys),
-    summarise('v17-fivefold', '5-fold holdout (25-26 held out)', fivePred, ys),
+    summarise('v18-nested', 'Nested check (selector + recalibration re-run per fold)', nestedPred, ys),
+    summarise('v18-fivefold', '5-fold holdout (25-26 held out)', fivePred, ys),
+    rawHeadline,
+    summarise('v17-full', 'v17 whole (tanh 25, no recalibration)', v17Pred, ys),
+    summarise('v18-tanh25', 'With v17 tanh scale (25)', tanh25Pred, ys),
     summarise('v16-full', 'v16 whole (8 terms, curve lambda 100, v16 grid)', v16Pred, ys),
-    summarise('v17-curve100', 'With v16 curve penalties (100)', curve100Pred, ys),
-    summarise('v15-grid', 'With v15 selector (paired one-SE, 108-point grid)', v15GridPred, ys),
-    summarise('v14-selector', 'With v14 selector (single 5-fold, mean)', v14SelPred, ys),
-    summarise('v17-noslope', 'Without family slopes', noSlopePred, ys),
-    summarise('v17-quad', 'Quadratic size only', quadPred, ys),
-    summarise('v17-nogrowth', 'Without growth terms', noGrowthPred, ys),
-    summarise('v17-nocurve', 'Linear size (no curve)', noCurvePred, ys),
-    summarise('v17-nopool', 'Without pooling', noPoolPred, ys),
-    summarise('v17-huber', 'Huber mean loss instead of median', huberPred, ys),
+    summarise('v18-noslope', 'Without family slopes', noSlopePred, ys),
+    summarise('v18-nogrowth', 'Without growth terms', noGrowthPred, ys),
+    summarise('v18-nocurve', 'Linear size (no curve)', noCurvePred, ys),
+    summarise('v18-nopool', 'Without pooling', noPoolPred, ys),
+    summarise('v18-huber', 'Huber mean loss instead of median', huberPred, ys),
     summarise('cat-multiple', 'Category-median multiple (blended)', catMultPred, ys),
     summarise('global-ratio', 'Global ratio baseline', globalPred, ys),
   ];
@@ -1950,18 +2132,22 @@ export function runBacktest(
     holdoutOf('fivefold', 'Holdout 3 - 5-fold blocks', fivePred, 'Blocks of 25-26 held out at once; the harshest of the three.'),
   ];
 
-  // Term evidence: price each term by dropping it. Variants that
-  // duplicate an ablation line above reuse its predictions.
+  // Term evidence: price each term by dropping it. Model terms
+  // are priced against the raw (pre-recalibration) headline so
+  // the comparison is like-for-like; the recalibration and
+  // v18-vs-v17 rows are priced against the recalibrated
+  // headline. Variants that duplicate an ablation line above
+  // reuse its predictions.
   const dropPred = (drop: ContKey[]): number[] =>
     looFixed(rows, { contKeys: CONT_KEYS.filter((k) => !drop.includes(k)), pooling: true, slopes: true, loss: 'l1' }, pen);
-  const termDefs: { id: string; label: string; pred: number[]; coefKey: ContKey | null; penalty: number }[] = [
+  const termDefs: { id: string; label: string; pred: number[]; coefKey: ContKey | null; penalty: number; vsRecal?: boolean }[] = [
     { id: 'size', label: 'Size - ln TVL + cubic curve', pred: noCurvePred, coefKey: 'lt', penalty: pen.lt },
-    { id: 'v17-vs-v16', label: 'v17 changes (vs v16 whole)', pred: v16Pred, coefKey: null, penalty: 0 },
-    { id: 'curve-shrink', label: 'Curve shrinkage lambda 200 (vs 100)', pred: curve100Pred, coefKey: null, penalty: pen.lt2 },
+    { id: 'v18-vs-v17', label: 'v18 changes (vs v17 whole)', pred: v17Pred, coefKey: null, penalty: 0, vsRecal: true },
+    { id: 'recalibration', label: 'Median recalibration', pred: looRawPred, coefKey: null, penalty: 0, vsRecal: true },
+    { id: 'tanh-scale', label: 'Wider growth tanh (35 vs 25)', pred: tanh25Pred, coefKey: null, penalty: pen.growth },
+    { id: 'ltdevcat', label: 'Within-category size deviation', pred: dropPred(['ltDevCat']), coefKey: 'ltDevCat', penalty: pen.ltDev },
     { id: 'slopes', label: 'Family size slopes', pred: noSlopePred, coefKey: null, penalty: pen.slope },
     { id: 'growth-excess', label: 'Growth vs tide (tanh + log shape)', pred: dropPred(['tanhRel', 'relLog']), coefKey: 'tanhRel', penalty: pen.growth },
-    { id: 'growth-shape', label: 'Growth shape (signed log)', pred: dropPred(['relLog']), coefKey: 'relLog', penalty: pen.shape },
-    { id: 'growth-tide', label: 'Growth x tide interaction', pred: dropPred(['relTide']), coefKey: 'relTide', penalty: pen.shape },
     { id: 'tide', label: 'Tide level', pred: dropPred(['tideTerm', 'relTide']), coefKey: 'tideTerm', penalty: pen.growth },
     { id: 'age', label: 'Age (both terms)', pred: dropPred(['logAge', 'ageMissing']), coefKey: 'logAge', penalty: pen.age },
     { id: 'catrank', label: 'Category rank', pred: dropPred(['tvlPctCat']), coefKey: 'tvlPctCat', penalty: pen.pct },
@@ -1970,7 +2156,7 @@ export function runBacktest(
   ];
   const termEvidence: TermEvidence[] = termDefs.map((def) => {
     const without = summarise(def.id, def.label, def.pred, ys).medianAbsLogErr;
-    const cost = round4(without - headline.medianAbsLogErr);
+    const cost = round4(without - (def.vsRecal ? headline.medianAbsLogErr : rawHeadline.medianAbsLogErr));
     return {
       id: def.id,
       label: def.label,
@@ -2031,6 +2217,7 @@ export function runBacktest(
     errorDist,
     familyBlind,
     probability: probabilityScore(rows, looPred),
+    recal: boardRecal,
   };
 }
 
@@ -2171,6 +2358,7 @@ export interface RadarData {
     relevant_mean: number;
     nested_relevant_median: number;
     global_band: { lo50: number; hi50: number; lo80: number; hi80: number };
+    recal: Recalibration | null;
   };
   rows: BoardRow[];
   comparables: { slug: string; name: string; family: string; tvl_usd: number; mcap_usd: number; multiple: number; loo_pred_usd: number; blind_err: number }[];
@@ -2485,7 +2673,7 @@ function sensitivity(
     const lt = r.f.lt + dLt;
     const z = (lt - 18.5) / 2;
     const rel = r.f.relGrowth === null ? null : r.f.relGrowth + dGrowth;
-    const tanhRel = rel === null ? 0 : Math.tanh(rel / 25);
+    const tanhRel = rel === null ? 0 : Math.tanh(rel / 35);
     const f: Features = {
       ...r.f,
       lt,
@@ -2525,7 +2713,7 @@ function sensitivity(
   const relNow = r.f.relGrowth ?? 0;
   const sech2 = 1 - r.f.tanhRel * r.f.tanhRel;
   const growthDeriv =
-    ((model.coef.tanhRel + model.coef.relTide * r.f.tideTerm) * sech2) / 25 + model.coef.relLog / (10 + Math.abs(relNow));
+    ((model.coef.tanhRel + model.coef.relTide * r.f.tideTerm) * sech2) / 35 + model.coef.relLog / (10 + Math.abs(relNow));
   const growthRising = growthDeriv > 0;
   const upGrowthD =
     rank > 10 && r.f.relGrowth !== null
@@ -2545,6 +2733,11 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const comparables = snapshot.protocols.filter(isComparable);
   const model = fitModel(comparables, snapshot, stats);
   const backtest = runBacktest(comparables, snapshot, stats, model);
+  // The board prices through the recalibration fitted on the
+  // leave-one-out pairs (see runBacktest); every derivation
+  // below reads logImplied, so the correction flows through
+  // values, scenarios, kill switches and sensitivity alike.
+  model.recal = backtest.recal;
   const watchSet = new Set(snapshot.watchlist);
 
   const rankable = snapshot.protocols.filter(isRankable);
@@ -2599,7 +2792,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       return { label, rank: rankOfValue(sortedValues, v), value_usd: v };
     };
     const relTide0 = r.f.relGrowth === null ? null : r.f.relGrowth + r.f.tide;
-    const tanhTide0 = relTide0 === null ? 0 : Math.tanh(relTide0 / 25);
+    const tanhTide0 = relTide0 === null ? 0 : Math.tanh(relTide0 / 35);
     const fTide0: Features = {
       ...r.f,
       tideTerm: 0,
@@ -2608,7 +2801,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       relLog: relTide0 === null ? 0 : Math.sign(relTide0) * Math.log1p(Math.abs(relTide0) / 10),
       relTide: 0,
     };
-    const fRel0: Features = { ...r.f, tanhRel: 0, relLog: 0, relTide: 0 };
+    const fRel0: Features = { ...r.f, tanhRel: 0, relLog: 0, relTide: 0, tanhRel25: 0, relTide25: 0 };
     const zUp = (r.f.lt + Math.log(1.2) - 18.5) / 2;
     const zDown = (r.f.lt + Math.log(0.8) - 18.5) / 2;
     const scenarioRanks = [
@@ -2712,6 +2905,11 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       { label: 'Tide level', factor: round4(safeExp(model.coef.tideTerm * r.f.tideTerm)) },
       { label: 'Tokenless age', factor: round4(safeExp(model.coef.logAge * r.f.logAge + model.coef.ageMissing * r.f.ageMissing)) },
       { label: 'Category rank', factor: round4(safeExp(model.coef.tvlPctCat * r.f.tvlPctCat)) },
+      { label: 'Within-category size deviation', factor: round4(safeExp(model.coef.ltDevCat * r.f.ltDevCat)) },
+      {
+        label: 'Median recalibration',
+        factor: round4(safeExp(r.logValue - logImpliedRaw(model, r.f, r.family, r.category))),
+      },
     ];
     // Why this rank: the multiplicative factors furthest from 1,
     // split into lifts and drags, so the detail view can state
@@ -2877,6 +3075,7 @@ function buildRadarData(
       relevant_mean: backtest.relevantMean,
       nested_relevant_median: backtest.nestedRelevantMedian,
       global_band: backtest.globalBand,
+      recal: backtest.recal,
     },
     rows,
     comparables: usableComps.map((p) => ({
