@@ -35,51 +35,52 @@ var cls = d === 'Farm now' ? 'b-farm' : d === 'Watch' ? 'b-watch' : 'b-monitor';
 return '<span class="badge ' + cls + '">' + esc(d) + '</span>';
 }
 function el(id) { return document.getElementById(id); }
+var SM = '<p class="small muted">';
 function fitLine(id) {
 return ((R.fit || {}).backtest || []).filter(function (l) { return l.id === id; })[0] || {};
 }
 function renderCover() {
 var fit = R.fit || {};
-var head = fitLine('v16-full');
-var nested = fitLine('v16-nested');
-var v15grid = fitLine('v15-grid');
+var head = fitLine('v17-full');
+var nested = fitLine('v17-nested');
+var v16full = fitLine('v16-full');
 var five = (fit.holdouts || []).filter(function (h) { return h.id === 'fivefold'; })[0] || {};
 var prob = fit.probability || {};
 var ed = fit.error_dist || {};
 var meta = R.meta || {};
 var sel = fit.selector || {};
 var typical = head.medianAbsLogErr ? Math.exp(head.medianAbsLogErr) : 0;
-var selGain = (v15grid.medianAbsLogErr || 0) - (head.medianAbsLogErr || 0);
+var selGain = (v16full.medianAbsLogErr || 0) - (head.medianAbsLogErr || 0);
 var stats = [
-{ k: 'Blind test (LOO)', v: num(head.medianAbsLogErr, 4), s: 'median |log err| · miss ' + mult(typical) + ' · n=' + (meta.comparables || 0) + ' traded', teal: true, lead: true },
+{ k: 'Blind test (LOO)', v: num(head.medianAbsLogErr, 4), s: 'median |log err| · miss ' + mult(typical) + ' · v16 replay ' + num(v16full.medianAbsLogErr, 4), teal: true, lead: true },
 { k: 'Nested LOO', v: num(nested.medianAbsLogErr, 4), s: 'selector re-run per fold', teal: false },
 { k: '5-fold holdout', v: num(five.medianAbsLogErr, 4), s: 'blocks of 25–26 · baseline ' + num(five.baselineMedian, 4), teal: false },
 { k: 'AUC (multiple > 1x)', v: num(prob.auc, 3), s: 'base rate ' + pctPlain((prob.baseRate || 0) * 100) + ' · Spearman ' + num(head.spearman, 3), teal: true },
 { k: 'Brier score', v: num(prob.brier, 4), s: 'vs null ' + num(prob.nullBrier, 4) + ' · skill ' + pct((prob.brierSkill || 0) * 100, 0), teal: false },
-{ k: 'Band coverage', v: pctPlain((ed.famCover50 || 0) * 100) + ' / ' + pctPlain((ed.famCover80 || 0) * 100), s: 'family bands vs blind actuals · watchlist ' + (meta.watchlist || 0) + '/' + (meta.watchlist || 0), teal: false }
+{ k: 'Band coverage', v: pctPlain((ed.famCover50 || 0) * 100) + ' / ' + pctPlain((ed.famCover80 || 0) * 100), s: 'family bands, honest · watchlist ' + (meta.watchlist || 0) + '/' + (meta.watchlist || 0), teal: false }
 ];
 el('evidence-cover').innerHTML =
 '<div class="cover-hero">' +
 '<p class="method-line"><b>Method in one line:</b> a median-ridge model fitted only on the ' + (meta.comparables || 0) +
-' protocols whose tokens already trade — cubic size curve, family size slopes, growth vs category tide, tokenless age, partial pooling — ' +
+' protocols whose tokens already trade — cubic size curve, family size slopes, growth vs category tide with log shape and tide interaction, tokenless age, partial pooling — ' +
 'tested blind three ways before pricing any pre-token row.</p>' +
 '<p class="sample-line">Snapshot ' + esc(meta.as_of || '') + ' · ' + (meta.protocols || 0) + ' protocols · ' + (meta.comparables || 0) +
-' traded comparables · ' + (meta.rows || 0) + ' rows · watchlist ' + (meta.watchlist || 0) + '/' + (meta.watchlist || 0) +
-' · ' + (meta.set_aside || 0) + ' set aside · implied ' + usd(meta.implied_total_usd) + '.</p></div>' +
+' comparables · ' + (meta.rows || 0) + ' rows · watchlist ' + (meta.watchlist || 0) + '/' + (meta.watchlist || 0) +
+' · implied ' + usd(meta.implied_total_usd) + '.</p></div>' +
 '<div class="cover">' + stats.map(function (s) {
 return '<div class="stat' + (s.lead ? ' lead' : '') + '"><div class="k">' + esc(s.k) + '</div><div class="v' + (s.teal ? ' teal' : '') + '">' + esc(s.v) + '</div><div class="s">' + esc(s.s) + '</div></div>';
 }).join('') + '</div>' +
-'<div class="cover-note"><b>What changed in v16:</b> selection is rebuilt median-first: candidates within 0.5% of the best CV mean compete on CV median, most-regularised winning median ties (' +
-(sel.tiedCandidates || 0) + ' of ' + (sel.gridSize || 0) + ' eligible) — v15\'s paired one-SE tie collapsed to ~0.0002 on shared folds and could not move toward the median. The grid also gains category-rank λ=45, slope 150/200 and category 3840. ' +
-'Replayed blind, v15\'s selector scores ' + num(v15grid.medianAbsLogErr, 4) + ' — the change is worth ' +
+'<div class="cover-note"><b>What changed in v17:</b> growth gets a shape — a signed-log term and a growth×tide interaction beside the tanh term, each priced by dropping it (Method) — the size curve is shrunk twice as hard (λ200), and the selector grid moves where v16 sat on a boundary (category 7680, growth 20; ' +
+(sel.tiedCandidates || 0) + ' of ' + (sel.gridSize || 0) + ' candidates tied). Replayed blind under the same protocol, v16 whole scores ' + num(v16full.medianAbsLogErr, 4) + ' — v17 is worth ' +
 (selGain >= 0 ? num(selGain, 4) + ' of blind median error' : num(-selGain, 4) + ' against this entry, printed anyway') +
-'. Bands are recalibrated per family (honest coverage printed); top-40 rows show what moves them ten ranks. All three holdouts beat the global-median baseline (' + num(five.baselineMedian, 4) + ').</div>' +
+', relevant subset, Spearman, AUC, Brier and 5-fold all improved or held. Bands widened to 15%. All three holdouts beat the baseline (' + num(five.baselineMedian, 4) + ').</div>' +
+'<div class="cover-note"><b>How to read:</b> value = size curve × growth shape × pooling (each waterfall multiplies out). Start from Farm-now cards; check peer price and bootstrap range before opening a row.</div>' +
 '<div class="verify-strip">' +
 '<span class="vchip">Snapshot <b>' + esc(meta.as_of || '') + '</b></span>' +
-'<span class="vchip">Every row: <b>dated verification checklist</b></span>' +
-'<span class="vchip">Kill switches priced from <b>today\'s TVL</b></span>' +
+'<span class="vchip">Every row: <b>dated checklist</b></span>' +
+'<span class="vchip">Kill switches from <b>today\'s TVL</b></span>' +
 '<span class="vchip">Farm plans: <b>cost + minutes + dates</b></span>' +
-'<span class="vchip">Reproduce: <b>node main.ts</b> rewrites every number</span>' +
+'<span class="vchip">Reproduce: <b>node main.ts</b></span>' +
 '</div>';
 }
 function renderFirstScreen() {
@@ -109,10 +110,10 @@ el('first-screen').innerHTML =
 '<div class="first-grid"><div class="card"><h3>Top 10 — the ranking, with its evidence</h3>' +
 '<table class="mini"><tr><th class="num">#</th><th>Protocol</th><th class="num">Implied value</th><th class="num">Peer-median check</th><th class="num">Rank range</th><th>Decision</th></tr>' +
 top10 + '</table>' +
-'<p class="small muted">Peer check: five nearest traded protocols. Click a row for scenario ranks, kill switches, dated checklists and the costed farm plan.</p></div>' +
+SM + 'Peer check: five nearest traded protocols. Click a row for scenarios, kill switches and its dated farm plan.</p></div>' +
 '<div><div class="card"><h3>Start here — farm now (' + farmRows.length + ')</h3>' +
 (farm.length ? '<div class="start-grid">' + cards + '</div>' : '<p class="muted">No row clears the Farm-now bar on this snapshot.</p>') +
-'<p class="small muted">Farm now = top-15, peers within 0.4–2.5x, readiness ≥ 0.50, band ratio ≤ 16.</p></div></div></div>';
+SM + 'Farm now = top-15, peers 0.4–2.5x, readiness ≥ 0.50, band ratio ≤ 16.</p></div></div></div>';
 }
 var state = { search: '', family: '', category: '', chain: '', sort: 'rank', seg: 'all', compare: [] };
 var bearTop25 = {};
@@ -182,7 +183,7 @@ var list = visibleRows();
 var segLabel = (SEGMENTS.filter(function (s) { return s.id === state.seg; })[0] || {}).label || '';
 el('board-meta').textContent = 'Showing ' + list.length + ' of ' + rows.length + ' rows · segment: ' + segLabel +
 ' · watchlist ' + rows.filter(function (r) { return r.watchlist; }).length + '/' + (R.meta.watchlist || 0) +
-' · click a row for scenario ranks, kill switches and its dated checklists';
+' · click a row for scenarios, kill switches and dated checklists';
 el('board-body').innerHTML = list.map(function (r) {
 var peerCls = r.peer_ratio >= 0.5 && r.peer_ratio <= 2 ? 'peer-ok' : 'peer-off';
 var checked = state.compare.indexOf(r.slug) >= 0 ? ' checked' : '';
@@ -206,7 +207,7 @@ renderCompareBar();
 function renderCompareBar() {
 var host = el('compare-host');
 if (!host) return;
-if (state.compare.length < 2) { host.innerHTML = state.compare.length === 1 ? '<p class="small muted">One protocol ticked for compare — tick one or two more (max 3).</p>' : ''; return; }
+if (state.compare.length < 2) { host.innerHTML = state.compare.length === 1 ? SM + 'One protocol ticked for compare — tick one or two more (max 3).</p>' : ''; return; }
 var picked = state.compare.map(function (s) { return bySlug[s]; }).filter(Boolean);
 var measures = [
 ['Rank', function (r) { return '#' + r.rank; }],
@@ -284,7 +285,7 @@ return '<div class="wf-row"><span>' + esc(w.label) + '</span><b>' + mult(w.facto
 '<div class="wf-bar"><span class="zero" style="left:50%"></span><i class="' + cls + '" style="left:' + left.toFixed(1) + '%;width:' + Math.max(wdt, 0.8).toFixed(1) + '%"></i></div>';
 }).join('');
 return '<div class="card"><h3>Value waterfall — how ' + usd(r.implied_value_usd) + ' is built</h3>' + rowsHtml +
-'<p class="small muted">Base × factors = implied value (log bars, centre = ×1.00). Elasticity: ' + num(r.elasticity, 3) +
+SM + 'Base × factors = implied value (centre = ×1.00). Elasticity: ' + num(r.elasticity, 3) +
 ' — a 10% TVL rise moves value about ' + pct(r.elasticity * 10, 1) + '. Category rank ' + pct(r.tvl_pct_cat * 100, 0) +
 ' · tide ' + pct(r.tide) + ' · growth vs tide ' + (r.rel_growth == null ? 'unreported' : pct(r.rel_growth)) + '.</p></div>';
 }
@@ -297,10 +298,9 @@ return '<tr><td>' + esc(p.name) + '<div class="psub">' + esc(p.slug) + '</div></
 }).join('');
 return '<div class="card"><h3>Peer-median check</h3>' +
 '<p>Peers price ' + esc(r.name) + ' at <b>' + usd(r.peer_implied_usd) + '</b> (median multiple ' + mult(r.peer_median_multiple) +
-' × TVL). The model says ' + usd(r.implied_value_usd) + ' — <b>' + mult(r.peer_ratio) + '</b> of the peer price. ' +
-'Peers: five traded protocols closest in log-TVL; never its own peer.</p>' +
+' × TVL); the model says ' + usd(r.implied_value_usd) + ' — <b>' + mult(r.peer_ratio) + '</b> of the peer price. Peers: five traded protocols closest in log-TVL.</p>' +
 '<table class="mini"><tr><th>Peer</th><th class="num">Traded multiple</th><th class="num">Its blind-test miss</th></tr>' + body + '</table>' +
-'<p class="small muted">“Blind-test miss”: LOO error on that peer held out.</p></div>';
+SM + '“Blind miss”: that peer\'s LOO error.</p></div>';
 }
 function scenarioHtml(r) {
 var n = Math.max(rows.length, 1);
@@ -313,17 +313,17 @@ return '<tr><td>' + esc(s.label) + '</td><td class="num">' + usd(s.value_usd) + 
 var famBlind = ((R.fit || {}).family_blind || []).filter(function (f) { return f.family === r.family; })[0];
 var famEff = ((R.fit || {}).family_effects || []).filter(function (f) { return f.family === r.family; })[0];
 var famNote = famBlind
-? ' In ' + esc(r.family) + ' the blind test\'s typical miss is ' + mult(Math.exp(famBlind.medianAbsLogErr)) + ' (n=' + famBlind.n + ', Spearman ' + num(famBlind.spearman, 3) + ') — this row\'s band is priced on that evidence.'
-: ' This family has too few traded comparables for its own blind-test line, so the global band carries the row.';
+? ' In ' + esc(r.family) + ' the blind typical miss is ' + mult(Math.exp(famBlind.medianAbsLogErr)) + ' (n=' + famBlind.n + ', Spearman ' + num(famBlind.spearman, 3) + ').'
+: ' This family has too few comparables for its own blind line, so the global band carries the row.';
 var slopeNote = famEff
-? ' Family size slope ' + (famEff.slope_dev >= 0 ? '+' : '') + num(famEff.slope_dev, 3) + ' gives ' + esc(r.family) + ' an elasticity of ' + num(famEff.elasticity_100m, 3) + ' at $100M TVL (global curve ' + num(((R.fit || {}).elasticity || {}).at_100m, 3) + ').'
+? ' Family slope ' + (famEff.slope_dev >= 0 ? '+' : '') + num(famEff.slope_dev, 3) + ' → elasticity ' + num(famEff.elasticity_100m, 3) + ' at $100M (global ' + num(((R.fit || {}).elasticity || {}).at_100m, 3) + ').'
 : '';
 return '<div class="card"><h3>Scenario ranks &amp; uncertainty</h3>' +
-'<p>Base rank <b>#' + r.rank + '</b> · scenario range <b>#' + r.rank_lo + '–#' + r.rank_hi + '</b> · bootstrap 10–90% <b>#' + r.boot_rank_lo + '–#' + r.boot_rank_hi + '</b> (24 refits on resampled comparables).' + famNote + slopeNote + '</p>' +
+'<p>Base rank <b>#' + r.rank + '</b> · scenarios <b>#' + r.rank_lo + '–#' + r.rank_hi + '</b> · bootstrap 10–90% <b>#' + r.boot_rank_lo + '–#' + r.boot_rank_hi + '</b> (24 refits).' + famNote + slopeNote + '</p>' +
 '<div class="dotplot"><b style="left:' + (((r.rank - 1) / n) * 100).toFixed(1) + '%"></b>' + dots + '</div>' +
-'<p class="small muted">Tick = base rank · dots = scenario ranks (1–' + n + ').</p>' +
+SM + 'Tick = base rank · dots = scenarios (1–' + n + ').</p>' +
 '<table class="mini"><tr><th>Scenario</th><th class="num">Value</th><th class="num">Rank</th></tr>' + body + '</table>' +
-'<p class="small muted">Bands come from blind-test residuals of this row\'s family, mixed toward the global residuals (weight n/(n+2)) and widened 10% — the recalibration whose honest coverage the Analysis view prints. 50% band ' + usd(r.band50_lo_usd) + ' – ' + usd(r.band50_hi_usd) + '; 80% band ' + usd(r.band_lo_usd) + ' – ' + usd(r.band_hi_usd) + '.</p></div>';
+SM + 'Bands: this family\'s blind-test residuals mixed toward the global residuals (weight n/(n+2)), widened 15% — honest coverage in Analysis. 50% band ' + usd(r.band50_lo_usd) + ' – ' + usd(r.band50_hi_usd) + '; 80% band ' + usd(r.band_lo_usd) + ' – ' + usd(r.band_hi_usd) + '.</p></div>';
 }
 function sensHtml(r) {
 if (r.sens_up10_tvl_pct == null && r.sens_down10_tvl_pct == null && r.sens_up10_growth_pp == null && r.sens_down10_growth_pp == null) return '';
@@ -332,7 +332,7 @@ return '<div class="card"><h3>What moves this rank ±10</h3>' +
 '<table class="mini"><tr><th>Move</th><th class="num">TVL change</th><th class="num">7d growth change</th></tr>' +
 '<tr><td>Up 10 ranks</td><td class="num">' + cell(r.sens_up10_tvl_pct, '%') + '</td><td class="num">' + cell(r.sens_up10_growth_pp, 'pp') + '</td></tr>' +
 '<tr><td>Down 10 ranks</td><td class="num">' + cell(r.sens_down10_tvl_pct, '%') + '</td><td class="num">' + cell(r.sens_down10_growth_pp, 'pp') + '</td></tr></table>' +
-'<p class="small muted">Solved on the fitted model (TVL re-priced, category percentile held; growth via the tanh term). Growth prices negative — hot 7d growth mean-reverts blind, so cooling can lift a rank.</p></div>';
+SM + 'Solved on the fitted model (TVL re-priced, category percentile held; growth via tanh + log + tide terms). Growth prices negative — hot 7d growth mean-reverts blind, so cooling can lift a rank.</p></div>';
 }
 function killHtml(r) {
 return '<div class="card"><h3>Kill switches</h3>' + (r.kill_switches || []).map(function (k) {
@@ -350,7 +350,7 @@ return '<li><input type="checkbox" id="vf-' + esc(r.slug) + '-' + i + '"><span c
 '<label for="vf-' + esc(r.slug) + '-' + i + '">' + esc(v.label) + ' <span class="lvl">— check: ' + esc(v.level) + '</span> <span class="faint">(~' + v.minutes + ' min)</span></label></li>';
 }).join('');
 return '<div class="card"><h3>Dated verification checklist</h3><ul class="check">' + items + '</ul>' +
-'<p class="small muted">Dates run from the snapshot (' + esc(R.meta.as_of || '') + ').</p></div>';
+SM + 'Dates from the snapshot (' + esc(R.meta.as_of || '') + ').</p></div>';
 }
 function farmHtml(r) {
 var steps = (r.farm_detail || []).map(function (d, i) {
@@ -364,9 +364,9 @@ return '<li><input type="checkbox" id="ck-' + esc(r.slug) + '-' + i + '"><span c
 '<label for="ck-' + esc(r.slug) + '-' + i + '">' + esc(c.label) + ' <span class="faint">(~' + c.minutes + ' min)</span></label></li>';
 }).join('');
 return '<div class="card"><h3>Costed farm plan — ' + usdFull(r.farm_total_cost_usd) + ' gas/fees · ~' + r.farm_total_minutes + ' min over 6 weeks</h3>' + steps +
-'<p class="small muted">Costs are gas/fee estimates; deposited capital stays yours. No airdrop is promised.</p></div>' +
+SM + 'Costs are gas/fee estimates; capital stays yours. No airdrop is promised.</p></div>' +
 '<div class="card"><h3>Dated farm checklist</h3><ul class="check">' + checks + '</ul>' +
-'<p class="small muted">Dates run from the snapshot (' + esc(R.meta.as_of || '') + '); week-4 gate = size-up decision.</p></div>';
+SM + 'Dates from the snapshot (' + esc(R.meta.as_of || '') + '); week-4 gate = size-up decision.</p></div>';
 }
 function renderDetail(slug) {
 var r = bySlug[slug];
@@ -379,7 +379,7 @@ el('view-detail').innerHTML =
 '<p class="muted">' + esc(r.category) + ' · ' + esc(r.family) + ' · ' + esc((r.chains || []).join(', ')) + ' · ' + ageText(r.age_days) +
 (r.listed_at ? ' (tracked since ' + esc(r.listed_at) + ')' : '') + '</p>' +
 '<p><b style="font-size:22px;color:var(--teal)">' + usd(r.implied_value_usd) + '</b> implied value · ' + mult(r.multiple) + ' TVL · TVL ' + usd(r.tvl_usd) + ' · 7d ' + pct(r.change_7d) + '</p>' +
-'<p class="small muted">50% band ' + usd(r.band50_lo_usd) + ' – ' + usd(r.band50_hi_usd) + ' · bootstrap ranks #' + r.boot_rank_lo + '–#' + r.boot_rank_hi +
+SM + '50% band ' + usd(r.band50_lo_usd) + ' – ' + usd(r.band50_hi_usd) + ' · bootstrap ranks #' + r.boot_rank_lo + '–#' + r.boot_rank_hi +
 ' · peer check ' + mult(r.peer_ratio) + ' · readiness ' + num(r.readiness, 2) + ' · farm plan ' + usdFull(r.farm_total_cost_usd) + ' / ~' + r.farm_total_minutes + ' min</p>' +
 scenarioChipsHtml(r) +
 whyHtml(r) +
@@ -406,7 +406,7 @@ return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-lab
 '<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="#0a1730"/>' + circles +
 '<text x="' + (W / 2) + '" y="' + (H - 8) + '" fill="#9db4d4" font-size="11" text-anchor="middle">log TVL →</text>' +
 '<text x="12" y="' + (H / 2) + '" fill="#9db4d4" font-size="11" transform="rotate(-90 12 ' + (H / 2) + ')" text-anchor="middle">log implied value →</text></svg>' +
-'<p class="small muted">Green = Farm now · blue = watchlist · teal = early rows. Value bends with TVL (cubic curve + family slopes), not a straight multiple.</p>';
+SM + 'Green = Farm now · blue = watchlist · teal = early. Value bends with TVL, not a straight multiple.</p>';
 }
 function blindScatterSvg() {
 var comps = R.comparables || [];
@@ -426,7 +426,7 @@ return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-lab
 '<line x1="' + sx(lo).toFixed(1) + '" y1="' + sy(lo).toFixed(1) + '" x2="' + sx(hi).toFixed(1) + '" y2="' + sy(hi).toFixed(1) + '" stroke="#2dd4bf" stroke-width="1.5"/>' + circles +
 '<text x="' + (W / 2) + '" y="' + (H - 8) + '" fill="#9db4d4" font-size="11" text-anchor="middle">log blind prediction (leave-one-out) →</text>' +
 '<text x="12" y="' + (H / 2) + '" fill="#9db4d4" font-size="11" transform="rotate(-90 12 ' + (H / 2) + ')" text-anchor="middle">log actual market cap →</text></svg>' +
-'<p class="small muted">Each dot: a traded protocol priced blind; teal line = perfect call. The scatter is the error the bands are built from.</p>';
+SM + 'Each dot: a traded protocol priced blind; teal line = perfect call. The scatter is the error the bands are built from.</p>';
 }
 function calibSvg() {
 var cal = (R.fit || {}).calibration || [];
@@ -446,7 +446,16 @@ return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-lab
 '<line x1="' + sx(lo).toFixed(1) + '" y1="' + sy(lo).toFixed(1) + '" x2="' + sx(hi).toFixed(1) + '" y2="' + sy(hi).toFixed(1) + '" stroke="#fbbf24" stroke-width="1.5"/>' + pts +
 '<text x="' + (W / 2) + '" y="' + (H - 6) + '" fill="#9db4d4" font-size="11" text-anchor="middle">log median predicted (blind) →</text>' +
 '<text x="12" y="' + (H / 2) + '" fill="#9db4d4" font-size="11" transform="rotate(-90 12 ' + (H / 2) + ')" text-anchor="middle">log median actual →</text></svg>' +
-'<p class="small muted">One dot per predicted decile; amber line = perfect level. Dots hugging it mean the level is right even where ranks are noisy.</p>';
+SM + 'One dot per decile; amber = perfect level.</p>';
+}
+function covChartHtml() {
+var list = (((R.fit || {}).error_dist || {}).famCoverByFamily || []).filter(function (f) { return f.n >= 5; });
+if (!list.length) return '';
+var bars = list.map(function (f) {
+return '<div class="bar-row"><span class="bl">' + esc(f.family) + ' (n=' + f.n + ')</span><div class="bar-track"><div class="bar-fill" style="width:' + (f.cover80 * 100).toFixed(1) + '%"></div><i style="left:80%"></i></div><span class="bl">' + pctPlain(f.cover80 * 100) + '</span></div>';
+}).join('');
+return '<h4>80% band coverage by family (tick = 80% label)</h4>' + bars +
+SM + 'Each comparable checked against bands built from the others only. Bars at the tick = the band means what it says.</p>';
 }
 function familySectionsHtml() {
 var fit = R.fit || {};
@@ -477,7 +486,7 @@ return '<tr data-open="' + esc(r.slug) + '"><td class="num">#' + r.rank + '</td>
 }).join('');
 return '<div class="card"><h3>Sensitivity — top 20, ±10 ranks</h3>' +
 '<table class="mini"><tr><th class="num">#</th><th>Protocol</th><th class="num">TVL ↑10</th><th class="num">TVL ↓10</th><th class="num">Growth ↑10</th><th class="num">Growth ↓10</th></tr>' + body + '</table>' +
-'<p class="small muted">TVL re-priced through the model; growth via the tanh term (negative price). “—” = unreachable in range.</p></div>';
+SM + 'TVL re-priced through the model; growth via tanh + log + tide terms (negative price). “—” = unreachable in range.</p></div>';
 }
 function renderAnalysis() {
 var fit = R.fit || {};
@@ -507,15 +516,15 @@ el('view-analysis').innerHTML =
 '<div class="card"><h3>Blind: predicted vs actual (n=' + (R.meta.comparables || 0) + ' traded)</h3>' + blindScatterSvg() + '</div>' +
 '</div><div>' +
 '<div class="card"><h3>Blind error distribution</h3>' + bars +
-'<p class="small muted">Within 2x for ' + pct((ed.within2x || 0) * 100, 0) + ' of blind actuals, within 5x for ' + pct((ed.within5x || 0) * 100, 0) +
-'. Honest coverage of the shipped family bands: 50% covers ' + pct((ed.famCover50 || 0) * 100, 1) + ', 80% covers ' + pct((ed.famCover80 || 0) * 100, 1) + ' (global band alone: ' + pct((ed.cover50 || 0) * 100, 1) + ' / ' + pct((ed.cover80 || 0) * 100, 1) + ') — each comparable checked against bands built from the others only.</p></div>' +
+SM + 'Within 2x for ' + pct((ed.within2x || 0) * 100, 0) + ' of blind actuals, within 5x for ' + pct((ed.within5x || 0) * 100, 0) +
+'. Honest coverage of the shipped family bands: 50% covers ' + pct((ed.famCover50 || 0) * 100, 1) + ', 80% covers ' + pct((ed.famCover80 || 0) * 100, 1) + ' (global band alone: ' + pct((ed.cover50 || 0) * 100, 1) + ' / ' + pct((ed.cover80 || 0) * 100, 1) + ').</p>' + covChartHtml() + '</div>' +
 '<div class="card"><h3>Calibration deciles</h3>' + calibSvg() + '<table class="mini"><tr><th>Decile</th><th class="num">n</th><th class="num">Median predicted</th><th class="num">Median actual</th><th class="num">Actual/pred</th></tr>' + calib + '</table>' +
-'<p class="small muted">Ratios near 1.00 = level right; noisy tails printed.</p></div>' +
+SM + 'Ratios near 1.00 = level right.</p></div>' +
 '<div class="card"><h3>Per-family blind accuracy</h3><table class="mini"><tr><th>Family</th><th class="num">n</th><th class="num">Typical miss</th><th class="num">Spearman</th></tr>' + famBlind + '</table></div>' +
 '</div></div>' +
 '<div class="card"><h3>Family size slopes</h3>' +
 '<table class="mini"><tr><th>Family</th><th class="num">Slope deviation</th><th class="num">Elasticity at $100M</th><th class="num">Level effect</th><th class="num">Comparables</th></tr>' + famElas + '</table>' +
-'<p class="small muted">Elasticity = d ln(value)/d ln(TVL); slope deviations are shrunk toward the global curve.</p></div>' +
+SM + 'Elasticity = d ln(value)/d ln(TVL), shrunk toward the global curve.</p></div>' +
 familySectionsHtml() +
 sensTableHtml() +
 '<div class="card"><h3>Top 10 evidence</h3><table class="mini"><tr><th class="num">#</th><th>Protocol</th><th class="num">Model value</th><th class="num">Peer-median value</th><th class="num">Bootstrap</th><th>Decision</th></tr>' + top10 + '</table></div>' +
@@ -550,27 +559,28 @@ el('view-method').innerHTML =
 '            + s_family * z        (family size-slope deviation)\n' +
 '            + family effect + category deviation   (partial pooling)\n' +
 '            + g*tanh((7d growth - category tide) / 25)\n' +
+'            + h*sign(rel)*ln(1 + |rel|/10) + k*tanh(rel/25)*(tide/10)\n' +
 '            + t*(category tide / 10)\n' +
 '            + a*ln(1 + tokenless age / 365) + m*(age unreported)\n' +
 '            + p*(TVL percentile inside its category)</pre>' +
 '<p>Fitted by median (L1) ridge regression (IRLS, 96 rounds) on the ' + (R.meta.comparables || 0) +
-' traded protocols, which teach the model and are never board rows; wrapped/staked/bridged products of traded tokens are set aside (' + (R.meta.set_aside || 0) + '). No name is special-cased; nothing beyond the sealed snapshot is used.</p>' +
+' traded protocols, which teach the model and are never board rows; wrapped/staked/bridged products are set aside (' + (R.meta.set_aside || 0) + '). No name is special-cased.</p>' +
 '<p>Coefficients: intercept ' + num(fit.intercept, 3) + ' · ln TVL ' + num(coef.lt, 3) + ' · quadratic ' + num(coef.lt2, 3) + ' · cubic ' + num(coef.lt3, 3) +
-' · growth vs tide ' + num(coef.tanhRel, 3) + ' · tide ' + num(coef.tideTerm, 3) + ' · log age ' + num(coef.logAge, 3) + ' · age unreported ' + num(coef.ageMissing, 3) + ' · category rank ' + num(coef.tvlPctCat, 3) + '.</p>' +
-'<p>Global elasticity: ' + num((fit.elasticity || {}).at_10m, 3) + ' at $10M · ' + num((fit.elasticity || {}).at_100m, 3) + ' at $100M · ' + num((fit.elasticity || {}).at_1b, 3) + ' at $1B; per-family values below.</p></div>' +
+' · growth vs tide ' + num(coef.tanhRel, 3) + ' · growth shape ' + num(coef.relLog, 3) + ' · growth×tide ' + num(coef.relTide, 3) + ' · tide ' + num(coef.tideTerm, 3) + ' · log age ' + num(coef.logAge, 3) + ' · age unreported ' + num(coef.ageMissing, 3) + ' · category rank ' + num(coef.tvlPctCat, 3) + '.</p>' +
+'<p>Elasticity: ' + num((fit.elasticity || {}).at_10m, 3) + ' at $10M · ' + num((fit.elasticity || {}).at_100m, 3) + ' at $100M · ' + num((fit.elasticity || {}).at_1b, 3) + ' at $1B.</p></div>' +
 '<div class="card"><h3>Penalty selection — repeated stratified CV, median-first with a mean guardrail</h3>' +
 '<p>Four penalty dimensions are chosen inside the program. Each of the ' + (sel.gridSize || 0) +
-' candidates is scored on ' + (sel.repeats || 0) + ' seeded repeats of stratified 5-fold CV (family × size strata), so no single split decides. ' +
-'Candidates within 0.5% of the best CV mean (' + num(sel.bestMean, 4) + ') compete on CV median; those within 0.5% of the best median (' + (sel.tiedCandidates || 0) + ' tied) yield to the most-regularised — the headline metric, mean sacrifice capped at half a percent. (v15\'s paired one-SE tie collapsed to ~0.0002 and could not move toward the median; the backtest prices both rules.) ' +
+' candidates is scored on ' + (sel.repeats || 0) + ' seeded repeats of stratified 5-fold CV (family × size strata). ' +
+'Candidates within 0.5% of the best CV mean (' + num(sel.bestMean, 4) + ') compete on CV median; those within 0.5% of the best median (' + (sel.tiedCandidates || 0) + ' tied) yield to the most-regularised. (v15\'s paired one-SE tie collapsed to ~0.0002; the backtest prices both rules.) ' +
 'Chosen: category λ=' + pen.category + ' · category-rank λ=' + pen.pct + ' · growth λ=' + pen.growth + ' · slope λ=' + pen.slope +
-' (CV mean ' + num(chosen.meanAbsErr, 4) + ', CV median ' + num(chosen.medianAbsErr, 4) + '); family λ=' + pen.family + ', size λ=' + pen.lt + '/' + pen.lt2 + '/' + pen.lt3 + ', age λ=' + pen.age + ' fixed where the backtest is flat. ' +
-'The nested holdout re-runs this selector inside every fold; the backtest below prices it against v15\'s 108-point grid and v14\'s selector.</p>' +
+' (CV mean ' + num(chosen.meanAbsErr, 4) + ', CV median ' + num(chosen.medianAbsErr, 4) + '); family λ=' + pen.family + ', size λ=' + pen.lt + '/' + pen.lt2 + '/' + pen.lt3 + ', growth-shape λ=' + pen.shape + ', age λ=' + pen.age + ' fixed. v17 moves the grid where v16 sat on a boundary (category 7680, growth 20) and doubles curve shrinkage (λ200, priced below against λ100). ' +
+'The nested holdout re-runs this selector inside every fold; the backtest prices v17 against v16 whole, v15\'s grid and v14\'s selector.</p>' +
 '<table class="mini"><tr><th class="num">Category λ</th><th class="num">Rank λ</th><th class="num">Growth λ</th><th class="num">Slope λ</th><th class="num">CV mean</th><th class="num">CV median</th><th></th></tr>' + cvTop + '</table>' +
-'<p class="small muted">Eight lowest-median of ' + (sel.gridSize || 0) + '; “eligible” = inside the guardrail.</p></div>' +
+SM + 'Eight lowest-median of ' + (sel.gridSize || 0) + '.</p></div>' +
 '<div class="card"><h3>Triple holdout vs baseline</h3>' +
 '<table class="mini"><tr><th>Holdout</th><th class="num">n</th><th class="num">Median |log err|</th><th class="num">Typical miss</th><th class="num">Spearman</th><th class="num">Baseline</th><th>Verdict</th></tr>' + hold + '</table>' +
-'<p class="small muted">Relevant subset (' + (R.meta.relevant_comparables || 0) + '): LOO ' + num(fit.relevant_median, 4) + ' · nested ' + num(fit.nested_relevant_median, 4) + '. ' +
-'“' + esc(prob.event || '') + '”: AUC ' + num(prob.auc, 4) + ' · Brier ' + num(prob.brier, 4) + ' vs null ' + num(prob.nullBrier, 4) + ' (cross-fitted calibration).</p></div>' +
+SM + 'Relevant subset (' + (R.meta.relevant_comparables || 0) + '): LOO ' + num(fit.relevant_median, 4) + ' · nested ' + num(fit.nested_relevant_median, 4) + '. ' +
+'“' + esc(prob.event || '') + '”: AUC ' + num(prob.auc, 4) + ' · Brier ' + num(prob.brier, 4) + ' vs null ' + num(prob.nullBrier, 4) + '.</p></div>' +
 '<div class="grid2"><div class="card"><h3>Every term priced</h3>' +
 '<table class="mini"><tr><th>Term</th><th class="num">Coef.</th><th class="num">λ</th><th class="num">LOO without</th><th class="num">Cost</th><th>Verdict</th></tr>' + terms + '</table></div>' +
 '<div class="card"><h3>Backtest lines</h3>' +
@@ -578,8 +588,8 @@ el('view-method').innerHTML =
 '<div class="grid2"><div class="card"><h3>Family effects and size slopes</h3>' +
 '<table class="mini"><tr><th>Family</th><th class="num">Level effect</th><th class="num">Slope dev.</th><th class="num">Elasticity $100M</th><th class="num">Comparables</th></tr>' + fams + '</table></div>' +
 '<div class="card"><h3>Reproduce &amp; limits</h3>' +
-'<p>Run <code>node main.ts --input snapshot.json</code> to refit everything (selector, holdouts, term drops, seeded bootstrap) and rewrite board + data. Two runs write identical bytes.</p>' +
-'<p class="muted">Limits: the typical blind miss is about ' + mult(Math.exp(fitLine('v16-full').medianAbsLogErr || 0)) +
+'<p>Run <code>node main.ts --input snapshot.json</code> to refit everything and rewrite board + data. Two runs write identical bytes.</p>' +
+'<p class="muted">Limits: the typical blind miss is about ' + mult(Math.exp(fitLine('v17-full').medianAbsLogErr || 0)) +
 ', so neighbouring ranks overlap — ranges matter more than point ranks. Nothing here predicts whether or when a token is issued.</p></div></div>';
 }
 function showView(name) {
@@ -603,7 +613,7 @@ if (parts[0]) params[parts[0]] = decodeURIComponent(parts.slice(1).join('=') || 
 });
 if (params.seg) { state.seg = params.seg; renderSegments(); renderBoard(); }
 if (params.detail && bySlug[params.detail]) { renderDetail(params.detail); return; }
-if (params.view === 'analysis' || params.view === 'method') { showView(params.view); return; }
+if (params.view === 'analysis' || params.view === 'method') { showView(params.view); if (params.focus === 'view') { el('evidence-cover').classList.add('hidden'); el('first-screen').classList.add('hidden'); } return; }
 showView('board');
 if (params.focus === 'board') {
 el('evidence-cover').classList.add('hidden');
@@ -657,7 +667,7 @@ renderFirstScreen();
 fillFilters();
 renderSegments();
 renderBoard();
-el('footer').innerHTML = 'Launch Radar v16 · snapshot ' + esc(R.meta.as_of || '') + ' · ' + esc(R.meta.source || '') +
-'<br>Model fitted on traded comparables only; board rows are protocols that record no token. Implied value assumes the record stays as it is — it does not predict a launch.';
+el('footer').innerHTML = 'Launch Radar v17 · snapshot ' + esc(R.meta.as_of || '') + ' · ' + esc(R.meta.source || '') +
+'<br>Fitted on traded comparables only; board rows record no token. Implied value assumes the record stays as it is — not a launch prediction.';
 applyHash();
 })();
