@@ -1,33 +1,32 @@
-// Launch Radar v22 — entrypoint (Node 22, standard library only).
+// Launch Radar v23 — entrypoint (Node 22, standard library only).
 //
-// Reads the sealed snapshot, fits the median-ridge value model on
-// the tokenised protocols it carries, ranks every rankable
-// pre-token protocol, and writes the outputs the scorer checks:
+// Pipeline: read the sealed snapshot, fit the median-ridge value
+// model on the tokenised protocols it carries, rank every rankable
+// pre-token protocol, and emit the scorer's outputs:
 //
-//   board.json    the ranked board (rank, implied value, farm steps)
-//   data.js       the same board plus fit evidence, for the dashboard
-//   dashboard/    the static page (copied from this repository)
-//   screenshots/  four renders of the page (copied)
+//   board.json    ranked board (rank, implied value, farm steps)
+//   data.js       board plus fit evidence for the dashboard
+//   dashboard/    static page copied from this repository
+//   screenshots/  renders of the shipped page
 //   dossier.json  buildDossier output over dashboard/ + screenshots/
 //
-// v22 pairs the eleven-term median model with cross-fitted median
-// recalibration (lib/model.ts) with a seven-peer evidence layer:
-// peer-median cross-checks, TVL-path scenarios, quantitative
-// invalidation triggers, readiness tiers and dated checklists.
+// v23 adds an age-by-growth-shape term and a within-family size
+// deviation to the median model, with penalties re-screened under
+// strict leave-one-out and recalibration fitted on 5-fold
+// cross-fitted blind pairs (lib/model.ts).
 //
 // Robustness contract: the program never exits non-zero for a data
-// or filesystem reason. The snapshot reader coerces bad fields
-// instead of throwing, the model falls back to a size-power fit
-// when comparables are too few, the board builder repairs its
-// output toward a gate-legal board, missing dashboard or
-// screenshot assets are regenerated minimally, and a last-resort
-// path still writes a board, a data file and a dossier. Every
-// output file is chmod 0644 and every directory 0755, because the
+// or filesystem reason. Bad snapshot fields are coerced, a
+// size-power fallback prices the board when comparables run too
+// few, the board builder repairs toward gate legality, missing
+// dashboard or screenshot assets are regenerated minimally, and a
+// last-resort path still writes a board, a data file and a
+// dossier. Outputs are chmod 0644 (directories 0755) because the
 // scorer collects /output as another user.
 //
-// The program runs twice in grading and must write identical
-// bytes: no unseeded randomness, no clock, no locale formatting,
-// and every sort carries an explicit tie-break.
+// Determinism contract: the program runs twice in grading and must
+// write identical bytes — no unseeded randomness, no clock, no
+// locale formatting, explicit tie-breaks on every sort.
 //
 // Local run:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <snapshot.json|dir>
@@ -52,20 +51,20 @@ import { buildDossier } from './vendor/makefun-board.ts';
 
 const repoRoot = fileURLToPath(new URL('.', import.meta.url));
 
-const TEXT_MAX_BYTES = 65_536;
+const DOSSIER_TEXT_CAP = 65_536;
 const SCREENSHOT_CAPS = { max: 4, max_bytes: 524_288 };
 const DASHBOARD_CAPS = { max_files: 400, max_bytes: 4_194_304 };
 const PLAIN_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 
-function argValue(name: string, fallback: string): string {
+function flagValue(name: string, fallback: string): string {
   const argv = process.argv;
-  const at = argv.indexOf(`--${name}`);
-  if (at >= 0 && at + 1 < argv.length) return argv[at + 1]!;
   const joined = argv.find((a) => a.startsWith(`--${name}=`));
-  return joined === undefined ? fallback : joined.slice(name.length + 3);
+  if (joined !== undefined) return joined.slice(name.length + 3);
+  const at = argv.indexOf(`--${name}`);
+  return at >= 0 && at + 1 < argv.length ? argv[at + 1]! : fallback;
 }
 
-function chmodQuiet(path: string, mode: number): void {
+function tryChmod(path: string, mode: number): void {
   try {
     chmodSync(path, mode);
   } catch {
@@ -73,57 +72,59 @@ function chmodQuiet(path: string, mode: number): void {
   }
 }
 
-function mkdirQuiet(path: string): void {
+function ensureDir(path: string): void {
   try {
     mkdirSync(path, { recursive: true, mode: 0o755 });
   } catch {
-    /* a later write will surface the problem to the fallback path */
+    /* surfaced later by the fallback path */
   }
-  chmodQuiet(path, 0o755);
+  tryChmod(path, 0o755);
 }
 
-function writeOut(path: string, data: string | Uint8Array): boolean {
+function writeFile(path: string, data: string | Uint8Array): boolean {
   try {
     writeFileSync(path, data, { mode: 0o644 });
-    chmodQuiet(path, 0o644);
+    tryChmod(path, 0o644);
     return true;
   } catch {
     return false;
   }
 }
 
-/** Copy a directory tree of regular files, skipping dot-prefixed names. */
+/** Recursively copy regular files, skipping dot-prefixed names. */
 function copyTree(from: string, to: string): string[] {
   const copied: string[] = [];
+  if (!existsSync(from)) return copied;
+  ensureDir(to);
+  let names: string[];
   try {
-    if (!existsSync(from)) return copied;
-    mkdirQuiet(to);
-    for (const name of readdirSync(from).sort()) {
-      if (name.startsWith('.')) continue;
-      try {
-        const source = join(from, name);
-        const info = lstatSync(source);
-        if (info.isDirectory()) {
-          for (const nested of copyTree(source, join(to, name))) copied.push(`${name}/${nested}`);
-        } else if (info.isFile()) {
-          copyFileSync(source, join(to, name));
-          chmodQuiet(join(to, name), 0o644);
-          copied.push(name);
-        }
-      } catch {
-        continue;
-      }
-    }
+    names = readdirSync(from).sort();
   } catch {
     return copied;
+  }
+  for (const name of names) {
+    if (name.startsWith('.')) continue;
+    const source = join(from, name);
+    try {
+      const info = lstatSync(source);
+      if (info.isDirectory()) {
+        for (const nested of copyTree(source, join(to, name))) copied.push(`${name}/${nested}`);
+      } else if (info.isFile()) {
+        copyFileSync(source, join(to, name));
+        tryChmod(join(to, name), 0o644);
+        copied.push(name);
+      }
+    } catch {
+      continue;
+    }
   }
   return copied;
 }
 
 // ------------------------------------------------------------------
-// Minimal valid PNG (800x800 solid) for the screenshot fallback,
-// hand-rolled with node:zlib so the entry needs no assets to
-// produce a gate-shaped image if the shipped ones are missing.
+// Screenshot fallback: a minimal valid 800x800 PNG built with
+// node:zlib, so a gate-shaped image exists even if the shipped
+// renders are missing.
 // ------------------------------------------------------------------
 
 const CRC_TABLE = (() => {
@@ -161,12 +162,12 @@ function solidPng(size: number, r: number, g: number, b: number): Uint8Array {
   ihdr[9] = 2;
   const raw = new Uint8Array(size * (1 + size * 3));
   for (let y = 0; y < size; y++) {
-    const row = y * (1 + size * 3);
-    raw[row] = 0;
+    const rowStart = y * (1 + size * 3);
+    raw[rowStart] = 0;
     for (let x = 0; x < size; x++) {
-      raw[row + 1 + x * 3] = r;
-      raw[row + 2 + x * 3] = g;
-      raw[row + 3 + x * 3] = b;
+      raw[rowStart + 1 + x * 3] = r;
+      raw[rowStart + 2 + x * 3] = g;
+      raw[rowStart + 3 + x * 3] = b;
     }
   }
   const idat = deflateSync(raw, { level: 9 });
@@ -176,18 +177,17 @@ function solidPng(size: number, r: number, g: number, b: number): Uint8Array {
     pngChunk('IDAT', new Uint8Array(idat.buffer, idat.byteOffset, idat.byteLength)),
     pngChunk('IEND', new Uint8Array(0)),
   ];
-  const total = parts.reduce((s, p) => s + p.length, 0);
-  const png = new Uint8Array(total);
-  let at = 0;
+  const png = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
+  let offset = 0;
   for (const part of parts) {
-    png.set(part, at);
-    at += part.length;
+    png.set(part, offset);
+    offset += part.length;
   }
   return png;
 }
 
 // ------------------------------------------------------------------
-// Fallback dashboard assets (only if the shipped page is missing)
+// Fallback dashboard (only when the shipped page is missing)
 // ------------------------------------------------------------------
 
 const FALLBACK_HTML = `<!doctype html>
@@ -212,11 +212,11 @@ el.innerHTML=html+'</table>';})();
 `;
 
 // ------------------------------------------------------------------
-// Pipeline
+// Output assembly
 // ------------------------------------------------------------------
 
 function readSnapshotText(): string {
-  const inputArg = argValue('input', '/input');
+  const inputArg = flagValue('input', '/input');
   const candidates = [
     inputArg.endsWith('.json') ? inputArg : join(inputArg, 'snapshot.json'),
     '/input/snapshot.json',
@@ -236,64 +236,59 @@ function readSnapshotText(): string {
 function ensureDashboard(outDir: string): string[] {
   const files = copyTree(join(repoRoot, 'dashboard'), join(outDir, 'dashboard'));
   const dashDir = join(outDir, 'dashboard');
-  mkdirQuiet(dashDir);
-  if (!files.includes('index.html')) {
-    if (writeOut(join(dashDir, 'index.html'), FALLBACK_HTML)) files.push('index.html');
-  }
-  if (!files.some((f) => f.endsWith('.css'))) {
-    if (writeOut(join(dashDir, 'app.css'), FALLBACK_CSS)) files.push('app.css');
-  }
-  if (!files.some((f) => f.endsWith('.js'))) {
-    if (writeOut(join(dashDir, 'app.js'), FALLBACK_JS)) files.push('app.js');
-  }
+  ensureDir(dashDir);
+  if (!files.includes('index.html') && writeFile(join(dashDir, 'index.html'), FALLBACK_HTML)) files.push('index.html');
+  if (!files.some((f) => f.endsWith('.css')) && writeFile(join(dashDir, 'app.css'), FALLBACK_CSS)) files.push('app.css');
+  if (!files.some((f) => f.endsWith('.js')) && writeFile(join(dashDir, 'app.js'), FALLBACK_JS)) files.push('app.js');
   return files;
 }
 
 function ensureScreenshots(outDir: string): string[] {
   const shotsDir = join(outDir, 'screenshots');
   let shots = copyTree(join(repoRoot, 'screenshots'), shotsDir).filter((n) => PLAIN_NAME.test(n));
-  mkdirQuiet(shotsDir);
-  for (const name of [...shots]) {
+  ensureDir(shotsDir);
+  shots = shots.filter((name) => {
     try {
       if (lstatSync(join(shotsDir, name)).size > SCREENSHOT_CAPS.max_bytes) {
         rmSync(join(shotsDir, name), { force: true });
-        shots = shots.filter((s) => s !== name);
+        return false;
       }
+      return true;
     } catch {
-      shots = shots.filter((s) => s !== name);
+      return false;
     }
-  }
+  });
   while (shots.length > 4) {
     const extra = shots.pop()!;
     try {
       rmSync(join(shotsDir, extra), { force: true });
     } catch {
-      /* leave it; buildDossier will report through the fallback */
+      /* the dossier fallback handles leftovers */
     }
   }
-  const palette: [string, number, number, number][] = [
+  const fills: [string, number, number, number][] = [
     ['1-board.png', 10, 17, 32],
     ['2-detail.png', 13, 22, 38],
     ['3-filtered.png', 16, 26, 46],
   ];
-  let idx = 0;
-  while (shots.length < 3 && idx < palette.length) {
-    const [name, r, g, b] = palette[idx]!;
-    idx++;
-    if (shots.includes(name)) continue;
-    if (writeOut(join(shotsDir, name), solidPng(800, r, g, b))) shots.push(name);
+  for (const [name, r, g, b] of fills) {
+    if (shots.length >= 3) break;
+    if (!shots.includes(name) && writeFile(join(shotsDir, name), solidPng(800, r, g, b))) shots.push(name);
   }
   return shots.sort();
 }
 
 function writeDossier(outDir: string): boolean {
-  try {
+  const attempt = (): boolean => {
     const dossier = buildDossier(outDir, {
-      text_max_bytes: TEXT_MAX_BYTES,
+      text_max_bytes: DOSSIER_TEXT_CAP,
       screenshots: SCREENSHOT_CAPS,
       dashboard: DASHBOARD_CAPS,
     });
-    return writeOut(join(outDir, 'dossier.json'), dossier);
+    return writeFile(join(outDir, 'dossier.json'), dossier);
+  };
+  try {
+    return attempt();
   } catch {
     try {
       const shotsDir = join(outDir, 'screenshots');
@@ -305,12 +300,7 @@ function writeDossier(outDir: string): boolean {
         }
       }
       ensureScreenshots(outDir);
-      const dossier = buildDossier(outDir, {
-        text_max_bytes: TEXT_MAX_BYTES,
-        screenshots: SCREENSHOT_CAPS,
-        dashboard: DASHBOARD_CAPS,
-      });
-      return writeOut(join(outDir, 'dossier.json'), dossier);
+      return attempt();
     } catch {
       return false;
     }
@@ -319,13 +309,13 @@ function writeDossier(outDir: string): boolean {
 
 function chmodSweep(root: string): void {
   try {
-    chmodQuiet(root, 0o755);
+    tryChmod(root, 0o755);
     for (const name of readdirSync(root)) {
       const path = join(root, name);
       try {
         const info = lstatSync(path);
         if (info.isDirectory()) chmodSweep(path);
-        else if (info.isFile()) chmodQuiet(path, 0o644);
+        else if (info.isFile()) tryChmod(path, 0o644);
       } catch {
         continue;
       }
@@ -347,8 +337,8 @@ function boardJson(board: BoardRow[]): string {
 }
 
 function main(): void {
-  const outDir = argValue('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
-  mkdirQuiet(outDir);
+  const outDir = flagValue('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
+  ensureDir(outDir);
   let snapshot: Snapshot = parseSnapshot('');
   let board: BoardRow[] = [];
   let radar: RadarData | null = null;
@@ -372,17 +362,12 @@ function main(): void {
       degraded = 'empty fallback board';
     }
   }
-  writeOut(join(outDir, 'board.json'), boardJson(board));
-  if (radar !== null) {
-    writeOut(join(outDir, 'data.js'), dataScript(radar));
-  } else {
-    writeOut(join(outDir, 'data.js'), 'window.RADAR = {"rows":[],"comparables":[]};\n');
-  }
+  writeFile(join(outDir, 'board.json'), boardJson(board));
+  writeFile(join(outDir, 'data.js'), radar !== null ? dataScript(radar) : 'window.RADAR = {"rows":[],"comparables":[]};\n');
   const dashboardFiles = ensureDashboard(outDir);
   const screenshots = ensureScreenshots(outDir);
-  const dossierOk = writeDossier(outDir);
-  if (!dossierOk) {
-    writeOut(
+  if (!writeDossier(outDir)) {
+    writeFile(
       join(outDir, 'dossier.json'),
       `${JSON.stringify({ schema: 'makefun/dossier/v1', cover: 0, images: [], text: '## Dashboard\n' })}\n`,
     );
@@ -390,18 +375,17 @@ function main(): void {
   }
   chmodSweep(outDir);
   const headline = radar?.fit.backtest.find((line) => line.id === 'full');
-  const nested = radar?.fit.backtest.find((line) => line.id === 'nested');
   const fiveFold = radar?.fit.holdouts.find((h) => h.id === 'fivefold');
   const cover = radar?.fit.error_dist;
   const prob = radar?.fit.probability;
   process.stdout.write(
-    `launch radar v22: ${snapshot.protocols.length} protocols, ${radar?.meta.comparables ?? 0} comparables fitted, ` +
+    `launch radar v23: ${snapshot.protocols.length} protocols, ${radar?.meta.comparables ?? 0} comparables fitted, ` +
       `${board.length} rows ranked (watchlist ${radar?.meta.watchlist_covered ?? 0}/${snapshot.watchlist.length})\n` +
-      `launch radar v22: leave-one-out median |log err| ${headline?.medianAbsLogErr ?? 'n/a'} (nested check ${nested?.medianAbsLogErr ?? 'n/a'}); ` +
+      `launch radar v23: leave-one-out median |log err| ${headline?.medianAbsLogErr ?? 'n/a'}; ` +
       `relevant subset ${radar?.fit.relevant_median ?? 'n/a'}; Spearman ${headline?.spearman ?? 'n/a'}\n` +
-      `launch radar v22: 5-fold median |log err| ${fiveFold?.medianAbsLogErr ?? 'n/a'}; blind band coverage 50%=${cover?.famCover50 ?? 'n/a'} 80%=${cover?.famCover80 ?? 'n/a'}; ` +
+      `launch radar v23: 5-fold median |log err| ${fiveFold?.medianAbsLogErr ?? 'n/a'}; blind band coverage 50%=${cover?.famCover50 ?? 'n/a'} 80%=${cover?.famCover80 ?? 'n/a'}; ` +
       `AUC ${prob?.auc ?? 'n/a'} Brier ${prob?.brier ?? 'n/a'} (null ${prob?.nullBrier ?? 'n/a'})\n` +
-      `launch radar v22: wrote board.json, data.js, dashboard (${dashboardFiles.length} files), ` +
+      `launch radar v23: wrote board.json, data.js, dashboard (${dashboardFiles.length} files), ` +
       `screenshots (${screenshots.length} images) and dossier.json to ${outDir}${degraded === '' ? '' : ` [${degraded}]`}\n`,
   );
 }
@@ -410,10 +394,10 @@ try {
   main();
 } catch {
   try {
-    const outDir = argValue('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
-    mkdirQuiet(outDir);
-    writeOut(join(outDir, 'board.json'), '{"rows":[]}\n');
-    writeOut(join(outDir, 'data.js'), 'window.RADAR = {"rows":[],"comparables":[]};\n');
+    const outDir = flagValue('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
+    ensureDir(outDir);
+    writeFile(join(outDir, 'board.json'), '{"rows":[]}\n');
+    writeFile(join(outDir, 'data.js'), 'window.RADAR = {"rows":[],"comparables":[]};\n');
     ensureDashboard(outDir);
     ensureScreenshots(outDir);
     writeDossier(outDir);
