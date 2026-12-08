@@ -1,674 +1,710 @@
-
+// Launch Radar v21 dashboard: board with evidence cover, protocol
+// detail, farm checklist, Analysis and Method views. Reads
+// window.RADAR (data.js) only; no network.
 (function () {
 'use strict';
-var R = window.RADAR || { meta: {}, fit: {}, rows: [], comparables: [], categories: [] };
-var rows = R.rows || [];
+var R = window.RADAR || { meta: {}, fit: {}, rows: [] };
+var ROWS = R.rows || [];
+var META = R.meta || {};
+var FIT = R.fit || {};
 var bySlug = {};
-rows.forEach(function (r) { bySlug[r.slug] = r; });
-function esc(s) {
-return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
-return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-});
-}
-function usd(n) {
-n = Number(n) || 0;
-if (n >= 1e9) return '$' + (n / 1e9).toFixed(2) + 'B';
-if (n >= 1e6) return '$' + (n / 1e6).toFixed(1) + 'M';
-if (n >= 1e3) return '$' + (n / 1e3).toFixed(1) + 'k';
-return '$' + Math.round(n);
-}
-function usdFull(n) { return '$' + Math.round(Number(n) || 0).toLocaleString('en-US'); }
-function pct(n, digits) {
-if (n == null || !isFinite(n)) return 'n/a';
-return (n >= 0 ? '+' : '') + Number(n).toFixed(digits == null ? 1 : digits) + '%';
-}
-function num(n, digits) { return Number(n || 0).toFixed(digits == null ? 2 : digits); }
-function pctPlain(n) { return Number(n || 0).toFixed(0) + '%'; }
-function mult(n) { return num(n, 2) + 'x'; }
-function ageText(days) {
-if (days == null) return 'age unreported';
-if (days >= 365) return (days / 365).toFixed(1) + 'y tokenless';
-return days + 'd tokenless';
-}
-function decisionBadge(d) {
-var cls = d === 'Farm now' ? 'b-farm' : d === 'Watch' ? 'b-watch' : 'b-monitor';
-return '<span class="badge ' + cls + '">' + esc(d) + '</span>';
-}
-function el(id) { return document.getElementById(id); }
-var SM = '<p class="small muted">';
-function fitLine(id) {
-return ((R.fit || {}).backtest || []).filter(function (l) { return l.id === id; })[0] || {};
-}
-function renderCover() {
-var fit = R.fit || {};
-var head = fitLine('v18-full');
-var nested = fitLine('v18-nested');
-var v17full = fitLine('v17-full');
-var rawLine = fitLine('v18-raw');
-var five = (fit.holdouts || []).filter(function (h) { return h.id === 'fivefold'; })[0] || {};
-var prob = fit.probability || {};
-var ed = fit.error_dist || {};
-var meta = R.meta || {};
-var sel = fit.selector || {};
-var typical = head.medianAbsLogErr ? Math.exp(head.medianAbsLogErr) : 0;
-var selGain = (v17full.medianAbsLogErr || 0) - (head.medianAbsLogErr || 0);
-var stats = [
-{ k: 'Blind test (LOO)', v: num(head.medianAbsLogErr, 4), s: 'median |log err| · miss ' + mult(typical) + ' · v17 replay ' + num(v17full.medianAbsLogErr, 4), teal: true, lead: true },
-{ k: 'Nested LOO', v: num(nested.medianAbsLogErr, 4), s: 'selector re-run per fold', teal: false },
-{ k: '5-fold holdout', v: num(five.medianAbsLogErr, 4), s: 'blocks of 25–26 · baseline ' + num(five.baselineMedian, 4), teal: false },
-{ k: 'AUC (multiple > 1x)', v: num(prob.auc, 3), s: 'base rate ' + pctPlain((prob.baseRate || 0) * 100) + ' · Spearman ' + num(head.spearman, 3), teal: true },
-{ k: 'Brier score', v: num(prob.brier, 4), s: 'vs null ' + num(prob.nullBrier, 4) + ' · skill ' + pct((prob.brierSkill || 0) * 100, 0), teal: false },
-{ k: 'Band coverage', v: pctPlain((ed.famCover50 || 0) * 100) + ' / ' + pctPlain((ed.famCover80 || 0) * 100), s: 'family bands, honest · watchlist ' + (meta.watchlist || 0) + '/' + (meta.watchlist || 0), teal: false }
-];
-el('evidence-cover').innerHTML =
-'<div class="cover-hero">' +
-'<p class="method-line"><b>Method in one line:</b> a median-ridge model fitted only on the ' + (meta.comparables || 0) +
-' protocols whose tokens already trade — cubic size curve, family slopes, growth vs tide, tokenless age, pooling, then median recalibration on blind residuals — ' +
-'tested blind three ways before pricing any pre-token row.</p>' +
-'<p class="sample-line">Snapshot ' + esc(meta.as_of || '') + ' · ' + (meta.protocols || 0) + ' protocols · ' + (meta.comparables || 0) +
-' comparables · ' + (meta.rows || 0) + ' rows · watchlist ' + (meta.watchlist || 0) + '/' + (meta.watchlist || 0) +
-' · implied ' + usd(meta.implied_total_usd) + '.</p></div>' +
-'<div class="cover">' + stats.map(function (s) {
-return '<div class="stat' + (s.lead ? ' lead' : '') + '"><div class="k">' + esc(s.k) + '</div><div class="v' + (s.teal ? ' teal' : '') + '">' + esc(s.v) + '</div><div class="s">' + esc(s.s) + '</div></div>';
-}).join('') + '</div>' +
-'<div class="cover-note"><b>What changed in v18:</b> median recalibration fitted only on cross-fitted blind residuals (without it: ' + num(rawLine.medianAbsLogErr, 4) + '), a within-category size-deviation term (λ400), wider growth tanh (35 vs 25) — each priced in Method. Replayed blind, v17 whole scores ' + num(v17full.medianAbsLogErr, 4) + ' — v18 is worth ' +
-(selGain >= 0 ? num(selGain, 4) + ' of blind median error' : num(-selGain, 4) + ' against this entry, printed anyway') +
-'; nested, relevant, Spearman, AUC, Brier, 5-fold and band coverage all improved. Bands widened to 18%. All holdouts beat the baseline (' + num(five.baselineMedian, 4) + ').</div>' +
-'<div class="cover-note"><b>How to read:</b> value = size curve × growth × pooling × recalibration (waterfalls multiply out). Start from Farm-now cards; check peer price and bootstrap range first.</div>' +
-'<div class="verify-strip">' +
-'<span class="vchip">Snapshot <b>' + esc(meta.as_of || '') + '</b></span>' +
-'<span class="vchip">Every row: <b>dated checklist</b></span>' +
-'<span class="vchip">Kill switches from <b>today\'s TVL</b></span>' +
-'<span class="vchip">Farm plans: <b>cost + dates</b></span>' +
-'<span class="vchip">Reproduce: <b>node main.ts</b></span>' +
-'</div>';
-}
-function renderFirstScreen() {
-var top10 = rows.slice(0, 10).map(function (r) {
-var peerCls = r.peer_ratio >= 0.5 && r.peer_ratio <= 2 ? 'peer-ok' : 'peer-off';
-return '<tr data-open="' + esc(r.slug) + '" tabindex="0"><td class="num"><b>' + r.rank + '</b></td>' +
-'<td><b>' + esc(r.name) + '</b>' + (r.watchlist ? ' <span class="badge b-wl">watchlist</span>' : '') +
-'<div class="psub">' + esc(r.family) + ' · ' + ageText(r.age_days) + '</div></td>' +
-'<td class="num"><b>' + usd(r.implied_value_usd) + '</b><div class="psub">' + mult(r.multiple) + ' TVL</div></td>' +
-'<td class="num"><span class="' + peerCls + '">' + usd(r.peer_implied_usd) + '</span><div class="psub">peers · model ' + mult(r.peer_ratio) + '</div></td>' +
-'<td class="num">#' + r.boot_rank_lo + '–#' + r.boot_rank_hi + '<div class="psub">bootstrap</div></td>' +
-'<td>' + decisionBadge(r.decision) + '</td></tr>';
-}).join('');
-var farmRows = rows.filter(function (r) { return r.decision === 'Farm now'; });
-var farm = farmRows.slice(0, 4);
-var cards = farm.map(function (r) {
-return '<button type="button" class="start-card" data-open="' + esc(r.slug) + '">' +
-'<div class="rank">#' + r.rank + ' · ' + esc(r.family) + ' · grade ' + esc(r.grade) + '</div>' +
-'<div class="name">' + esc(r.name) + '</div>' +
-'<div class="val">' + usd(r.implied_value_usd) + '</div>' +
-'<div class="meta">50% band ' + usd(r.band50_lo_usd) + ' – ' + usd(r.band50_hi_usd) + '<br>' +
-'Peer check ' + usd(r.peer_implied_usd) + ' (' + mult(r.peer_ratio) + ')<br>' +
-'Bootstrap #' + r.boot_rank_lo + '–#' + r.boot_rank_hi + ' · plan ' + usdFull(r.farm_total_cost_usd) + ' gas, ~' + r.farm_total_minutes + ' min</div>' +
-'</button>';
-}).join('');
-el('first-screen').innerHTML =
-'<div class="first-grid"><div class="card"><h3>Top 10 — the ranking, with its evidence</h3>' +
-'<table class="mini"><tr><th class="num">#</th><th>Protocol</th><th class="num">Implied value</th><th class="num">Peer-median check</th><th class="num">Rank range</th><th>Decision</th></tr>' +
-top10 + '</table>' +
-SM + 'Peer check: five nearest traded protocols. Click a row for scenarios, kill switches, farm plan.</p></div>' +
-'<div><div class="card"><h3>Start here — farm now (' + farmRows.length + ')</h3>' +
-(farm.length ? '<div class="start-grid">' + cards + '</div>' : '<p class="muted">No row clears the Farm-now bar on this snapshot.</p>') +
-SM + 'Farm now = top-15, peers 0.4–2.5x, readiness ≥ 0.50, band ≤ 16.</p></div></div></div>';
-}
-var state = { search: '', family: '', category: '', chain: '', sort: 'rank', seg: 'all', compare: [] };
-var bearTop25 = {};
-rows.slice().sort(function (a, b) { return b.band_lo_usd - a.band_lo_usd || a.rank - b.rank; })
-.slice(0, 25).forEach(function (r) { bearTop25[r.slug] = true; });
+ROWS.forEach(function (r) { bySlug[r.slug] = r; });
+
+var state = {
+  view: 'board',
+  search: '',
+  family: '',
+  category: '',
+  chain: '',
+  decision: '',
+  sort: 'rank',
+  segment: 'all',
+  showAll: false,
+  detailSlug: null,
+  checklistSlug: null,
+  checked: {}
+};
+
 var SEGMENTS = [
-{ id: 'all', label: 'All rows' },
-{ id: 'farm', label: 'Start here: farm now' },
-{ id: 'watchlist', label: 'Watchlist (house floor)' },
-{ id: 'early', label: 'Early: below the $50M floor' },
-{ id: 'peer', label: 'Peer-confirmed (0.5–2x)' },
-{ id: 'bear', label: 'Bear-case top 25' }
+  { id: 'all', label: 'All protocols' },
+  { id: 'watchlist', label: 'Watchlist (40)' },
+  { id: 'farm', label: 'Farm now' },
+  { id: 'verify', label: 'Verify first' },
+  { id: 'early', label: 'Early: below $50M floor' },
+  { id: 'ready', label: 'High readiness' },
+  { id: 'peer', label: 'Peer agreement' }
 ];
-function segFilter(r) {
-if (state.seg === 'farm') return r.decision === 'Farm now';
-if (state.seg === 'watchlist') return r.watchlist;
-if (state.seg === 'early') return !r.watchlist;
-if (state.seg === 'peer') return r.peer_ratio >= 0.5 && r.peer_ratio <= 2;
-if (state.seg === 'bear') return bearTop25[r.slug] === true;
-return true;
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
-function visibleRows() {
-var q = state.search.trim().toLowerCase();
-var list = rows.filter(function (r) {
-if (!segFilter(r)) return false;
-if (state.family && r.family !== state.family) return false;
-if (state.category && r.category !== state.category) return false;
-if (state.chain && (r.chains || []).indexOf(state.chain) < 0) return false;
-if (q && r.name.toLowerCase().indexOf(q) < 0 && r.slug.indexOf(q) < 0) return false;
-return true;
-});
-var key = state.sort;
-list.sort(function (a, b) {
-if (key === 'value') return b.implied_value_usd - a.implied_value_usd || a.rank - b.rank;
-if (key === 'tvl') return b.tvl_usd - a.tvl_usd || a.rank - b.rank;
-if (key === 'multiple') return b.multiple - a.multiple || a.rank - b.rank;
-if (key === 'readiness') return b.readiness - a.readiness || a.rank - b.rank;
-if (key === 'bootwidth') return (a.boot_rank_hi - a.boot_rank_lo) - (b.boot_rank_hi - b.boot_rank_lo) || a.rank - b.rank;
-if (key === 'peer') return Math.abs(Math.log(a.peer_ratio || 1)) - Math.abs(Math.log(b.peer_ratio || 1)) || a.rank - b.rank;
-if (key === 'farmcost') return a.farm_total_cost_usd - b.farm_total_cost_usd || a.rank - b.rank;
-return a.rank - b.rank;
-});
-return list;
+function money(n) {
+  if (n == null || !isFinite(n)) return 'n/a';
+  var a = Math.abs(n);
+  if (a >= 1e9) return '$' + (n / 1e9).toFixed(2) + 'B';
+  if (a >= 1e6) return '$' + (n / 1e6).toFixed(1) + 'M';
+  if (a >= 1e3) return '$' + (n / 1e3).toFixed(1) + 'K';
+  return '$' + Math.round(n);
 }
-function rangeBar(r) {
-var n = Math.max(rows.length, 1);
-var left = ((r.boot_rank_lo - 1) / n) * 100;
-var width = Math.max(((r.boot_rank_hi - r.boot_rank_lo + 1) / n) * 100, 1.5);
-var dot = ((r.rank - 1) / n) * 100;
-return '<div class="small">boot #' + r.boot_rank_lo + '–#' + r.boot_rank_hi + ' <span class="faint">· scenarios #' + r.rank_lo + '–#' + r.rank_hi + '</span></div>' +
-'<div class="rangebar"><i style="left:' + left.toFixed(1) + '%;width:' + width.toFixed(1) + '%"></i><b style="left:' + dot.toFixed(1) + '%"></b></div>';
+function moneyFull(n) {
+  if (n == null || !isFinite(n)) return 'n/a';
+  return '$' + Math.round(n).toLocaleString('en-US');
 }
-function bandBar(r) {
-var lo = Math.log(Math.max(r.band_lo_usd, 1));
-var hi = Math.log(Math.max(r.band_hi_usd, 2));
-var span = Math.max(hi - lo, 0.01);
-function x(v) { return (((Math.log(Math.max(v, 1)) - lo) / span) * 100).toFixed(1); }
-var b50l = x(r.band50_lo_usd), b50r = x(r.band50_hi_usd);
-return '<div class="bandbar" title="80% band track, 50% band filled, tick = model value, dot = peer-median value">' +
-'<i style="left:' + b50l + '%;width:' + Math.max(b50r - b50l, 1.5) + '%"></i>' +
-'<b style="left:' + x(r.implied_value_usd) + '%"></b>' +
-'<u style="left:' + x(r.peer_implied_usd) + '%"></u></div>' +
-'<div class="psub">50% ' + usd(r.band50_lo_usd) + ' – ' + usd(r.band50_hi_usd) + '</div>';
+function pct1(n) { return (n >= 0 ? '+' : '') + Number(n).toFixed(1) + '%'; }
+function num2(n) { return Number(n).toFixed(2); }
+function num4(n) { return Number(n).toFixed(4); }
+function el(id) { return document.getElementById(id); }
+function decisionPill(d) {
+  var cls = d === 'Farm now' ? 'farm' : d === 'Verify first' ? 'verify' : d === 'Watch' ? 'watch' : 'monitor';
+  return '<span class="pill ' + cls + '">' + esc(d) + '</span>';
 }
-function renderBoard() {
-var list = visibleRows();
-var segLabel = (SEGMENTS.filter(function (s) { return s.id === state.seg; })[0] || {}).label || '';
-el('board-meta').textContent = 'Showing ' + list.length + ' of ' + rows.length + ' rows · segment: ' + segLabel +
-' · watchlist ' + rows.filter(function (r) { return r.watchlist; }).length + '/' + (R.meta.watchlist || 0) +
-' · click a row for scenarios, kill switches and dated checklists';
-el('board-body').innerHTML = list.map(function (r) {
-var peerCls = r.peer_ratio >= 0.5 && r.peer_ratio <= 2 ? 'peer-ok' : 'peer-off';
-var checked = state.compare.indexOf(r.slug) >= 0 ? ' checked' : '';
-return '<tr data-open="' + esc(r.slug) + '" tabindex="0">' +
-'<td class="num"><b>' + r.rank + '</b></td>' +
-'<td><div class="pname">' + esc(r.name) + (r.watchlist ? ' <span class="badge b-wl">watchlist</span>' : '') + '</div>' +
-'<div class="psub">' + esc(r.category) + ' · ' + esc((r.chains || []).slice(0, 3).join(', ')) + ' · ' + ageText(r.age_days) + '</div></td>' +
-'<td>' + decisionBadge(r.decision) + '<div class="psub">grade ' + esc(r.grade) + ' · readiness ' + num(r.readiness, 2) + '</div>' +
-'<div class="meter"><i style="width:' + (r.readiness * 100).toFixed(0) + '%"></i></div></td>' +
-'<td class="num"><b>' + usd(r.implied_value_usd) + '</b><div class="psub">' + usdFull(r.implied_value_usd) + '</div>' + bandBar(r) + '</td>' +
-'<td class="num">' + mult(r.multiple) + '</td>' +
-'<td class="num">' + usd(r.tvl_usd) + '</td>' +
-'<td class="num ' + (r.change_7d == null ? '' : r.change_7d >= 0 ? 'pos' : 'neg') + '">' + pct(r.change_7d) + '</td>' +
-'<td><span class="' + peerCls + '"><b>' + usd(r.peer_implied_usd) + '</b></span><div class="psub">median ' + mult(r.peer_median_multiple) + ' · model ' + mult(r.peer_ratio) + '</div></td>' +
-'<td>' + rangeBar(r) + '</td>' +
-'<td class="num">' + usdFull(r.farm_total_cost_usd) + '<div class="psub">~' + r.farm_total_minutes + ' min · <label><input type="checkbox" data-compare="' + esc(r.slug) + '"' + checked + '> compare</label></div></td>' +
-'</tr>';
-}).join('');
-renderCompareBar();
+function riskPill(level) {
+  var cls = level === 'High' ? 'risk-high' : level === 'Medium' ? 'risk-med' : 'risk-low';
+  return '<span class="pill ' + cls + '">' + esc(level) + ' risk</span>';
 }
-function renderCompareBar() {
-var host = el('compare-host');
-if (!host) return;
-if (state.compare.length < 2) { host.innerHTML = state.compare.length === 1 ? SM + 'One protocol ticked for compare — tick one or two more (max 3).</p>' : ''; return; }
-var picked = state.compare.map(function (s) { return bySlug[s]; }).filter(Boolean);
-var measures = [
-['Rank', function (r) { return '#' + r.rank; }],
-['Decision', function (r) { return r.decision + ' (grade ' + r.grade + ')'; }],
-['Implied value', function (r) { return usdFull(r.implied_value_usd); }],
-['50% band', function (r) { return usd(r.band50_lo_usd) + ' – ' + usd(r.band50_hi_usd); }],
-['Bootstrap', function (r) { return '#' + r.boot_rank_lo + '–#' + r.boot_rank_hi; }],
-['Scenario range', function (r) { return '#' + r.rank_lo + '–#' + r.rank_hi; }],
-['Peer-median value', function (r) { return usd(r.peer_implied_usd) + ' (' + mult(r.peer_ratio) + ')'; }],
-['TVL / multiple', function (r) { return usd(r.tvl_usd) + ' / ' + mult(r.multiple); }],
-['Farm plan', function (r) { return usdFull(r.farm_total_cost_usd) + ' gas · ~' + r.farm_total_minutes + ' min'; }]
-];
-host.innerHTML = '<div class="card"><h3>Compare</h3><table class="mini"><tr><th>Measure</th>' +
-picked.map(function (r) { return '<th>' + esc(r.name) + '</th>'; }).join('') + '</tr>' +
-measures.map(function (m) {
-return '<tr><td class="muted">' + esc(m[0]) + '</td>' + picked.map(function (r) { return '<td>' + esc(m[1](r)) + '</td>'; }).join('') + '</tr>';
-}).join('') + '</table></div>';
+function readinessMeter(score) {
+  var cls = score >= 65 ? '' : score >= 45 ? ' mid' : ' low';
+  return '<div class="meter"><div class="meter-track"><div class="meter-fill' + cls + '" style="width:' + Math.max(2, Math.min(100, score)) + '%"></div></div><span>' + score + '</span></div>';
+}
+function peerCell(peer) {
+  if (!peer) return '<span class="peer-warn">no peers</span>';
+  var d = peer.deviation;
+  var cls = d >= 0.6 && d <= 1.7 ? 'peer-ok' : d >= 0.4 && d <= 2.5 ? 'peer-warn' : 'peer-bad';
+  var word = cls === 'peer-ok' ? 'agrees' : cls === 'peer-warn' ? 'watch' : 'disagrees';
+  return '<span class="' + cls + '">' + num2(d) + 'x ' + word + '</span><div class="psub">peer ' + money(peer.valueUsd) + '</div>';
+}
+function backtestLine(id) {
+  var lines = FIT.backtest || [];
+  for (var i = 0; i < lines.length; i++) if (lines[i].id === id) return lines[i];
+  return null;
+}
+function missX(medianAbsLogErr) {
+  return 'x' + Math.exp(medianAbsLogErr || 0).toFixed(2);
+}
+
+// ---
+// Evidence cover: the first screen states the method, the blind
+// evidence and the top of the board before any table row.
+// ---
+function renderEvidenceCover() {
+  var loo = backtestLine('v21-loo');
+  var fold = backtestLine('v21-5fold');
+  var globalLine = backtestLine('global-ratio');
+  var peerLine = backtestLine('peer-median');
+  var prob = FIT.probability || {};
+  var dist = FIT.errorDist || {};
+  var decisions = {};
+  (META.decisions || []).forEach(function (d) { decisions[d.decision] = d.count; });
+  var top = ROWS.slice(0, 10);
+  var maxVal = top.length ? top[0].implied_value_usd : 1;
+  var bars = top.map(function (r) {
+    return '<div class="top-bar-row"><span>#' + r.rank + ' ' + esc(r.name) + '</span>' +
+      '<div class="top-bar-track"><div class="top-bar-fill" style="width:' + Math.max(2, (r.implied_value_usd / maxVal) * 100) + '%"></div></div>' +
+      '<span class="num">' + money(r.implied_value_usd) + '</span></div>';
+  }).join('');
+  var farmNow = ROWS.filter(function (r) { return r.decision === 'Farm now'; }).slice(0, 6);
+  var cards = farmNow.map(function (r) {
+    return '<button type="button" class="farm-card" data-open="' + esc(r.slug) + '">' +
+      '<div class="fc-name">#' + r.rank + ' ' + esc(r.name) + '</div>' +
+      '<div class="fc-meta">' + esc(r.category) + ' · readiness ' + r.readiness.score + '/100 · peer ' + num2(r.peer.deviation) + 'x</div>' +
+      '<div class="fc-val">' + money(r.implied_value_usd) + ' implied · farm ' + money(r.farm.totalUsd) + ' over ' + r.farm.weeks + ' weeks</div></button>';
+  }).join('');
+  var html =
+    '<h2>Priced like traded tokens, tested blind, cross-checked against peers</h2>' +
+    '<p class="method-line">A median ridge regression fitted on the ' + (META.comparables || 0) + ' protocols whose tokens already trade — cubic size curve, growth vs category tide, tokenless age, family effects with shrunk category offsets — recalibrated on cross-fitted blind residuals. Every price is cross-checked against its seven nearest traded peers; disagreement beyond 2.5x flags <strong>Verify first</strong> instead of trusting the model. Implied value is what the token would be worth if the record stayed as it is, not a prediction of issuance.</p>' +
+    '<div class="stat-grid">' +
+    stat('Board rows', META.board_rows || ROWS.length, 'watchlist ' + (META.watchlist_covered || 0) + '/' + (META.watchlist_total || 0) + ' covered') +
+    stat('Blind LOO miss', loo ? missX(loo.medianAbsLogErr) : 'n/a', 'median |log err| ' + (loo ? num4(loo.medianAbsLogErr) : 'n/a') + ' · 5-fold ' + (fold ? num4(fold.medianAbsLogErr) : 'n/a')) +
+    stat('vs global ratio', globalLine ? missX(globalLine.medianAbsLogErr) : 'n/a', 'peer-median alone ' + (peerLine ? missX(peerLine.medianAbsLogErr) : 'n/a')) +
+    stat('AUC / Brier', num4(prob.auc || 0), 'multiple above 1x TVL · Brier ' + num4(prob.brier || 0) + ' vs null ' + num4(prob.nullBrier || 0)) +
+    stat('Band coverage', Math.round((dist.cover80 || 0) * 100) + '% at 80%', 'honest: ' + Math.round((dist.cover50 || 0) * 100) + '% at 50% · global band ' + Math.round((dist.cover80Global || 0) * 100) + '%') +
+    stat('Farm now', decisions['Farm now'] || 0, 'Verify first ' + (decisions['Verify first'] || 0) + ' · Watch ' + (decisions.Watch || 0) + ' · Monitor ' + (decisions.Monitor || 0)) +
+    '</div>' +
+    '<div class="cover-cols"><div><h3>Top 10 by implied value</h3><div class="top-bars">' + bars + '</div></div>' +
+    '<div><h3>Blind backtest (median |log err|, lower is better)</h3>' + backtestTable(true) + '</div></div>' +
+    (cards ? '<h3 style="margin-top:14px">Farm now — evidence and price agree</h3><div class="farm-cards">' + cards + '</div>' : '');
+  el('evidence-cover').innerHTML = '<div class="cover">' + html + '</div>';
+  bindOpenButtons(el('evidence-cover'));
+}
+function stat(k, v, s) {
+  return '<div class="stat"><div class="k">' + esc(k) + '</div><div class="v">' + esc(v) + '</div><div class="s">' + esc(s) + '</div></div>';
+}
+function backtestTable(compact) {
+  var lines = FIT.backtest || [];
+  var rowsHtml = lines.map(function (l) {
+    var hl = l.id.indexOf('v21') === 0 ? ' class="hl"' : '';
+    return '<tr' + hl + '><td>' + esc(l.label) + '</td><td class="num">' + num4(l.medianAbsLogErr) + '</td><td class="num">' + missX(l.medianAbsLogErr) + '</td>' + (compact ? '' : '<td class="num">' + num4(l.meanAbsLogErr) + '</td><td class="num">' + l.n + '</td>') + '</tr>';
+  }).join('');
+  return '<table class="mini-table"><thead><tr><th>Procedure</th><th class="num">Median</th><th class="num">Typical miss</th>' + (compact ? '' : '<th class="num">Mean</th><th class="num">n</th>') + '</tr></thead><tbody>' + rowsHtml + '</tbody></table>';
+}
+function bindOpenButtons(root) {
+  if (!root) return;
+  var btns = root.querySelectorAll('[data-open]');
+  btns.forEach(function (b) {
+    b.addEventListener('click', function () { location.hash = '#detail/' + b.getAttribute('data-open'); });
+  });
+}
+
+// ---
+// Board: filters, segments and sorting over the full ranked list.
+// ---
+function fillFilterOptions() {
+  function fill(id, values) {
+    var sel = el(id);
+    var seen = {};
+    values.forEach(function (v) {
+      if (!v || seen[v]) return;
+      seen[v] = 1;
+      var opt = document.createElement('option');
+      opt.value = v;
+      opt.textContent = v;
+      sel.appendChild(opt);
+    });
+  }
+  fill('f-family', ROWS.map(function (r) { return r.family; }).sort());
+  fill('f-category', ROWS.map(function (r) { return r.category; }).sort());
+  var chains = [];
+  ROWS.forEach(function (r) { (r.chains || []).forEach(function (c) { chains.push(c); }); });
+  fill('f-chain', chains.sort());
+  el('segments').innerHTML = SEGMENTS.map(function (s) {
+    return '<button type="button" class="seg' + (state.segment === s.id ? ' active' : '') + '" data-seg="' + s.id + '">' + esc(s.label) + '</button>';
+  }).join('');
+  el('segments').querySelectorAll('[data-seg]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      state.segment = b.getAttribute('data-seg');
+      state.showAll = false;
+      renderSegments();
+      renderBoard();
+    });
+  });
 }
 function renderSegments() {
-el('segments').innerHTML = SEGMENTS.map(function (s) {
-var count = rows.filter(function (r) { var keep = state.seg; state.seg = s.id; var ok = segFilter(r); state.seg = keep; return ok; }).length;
-return '<button type="button" class="seg' + (state.seg === s.id ? ' active' : '') + '" data-seg="' + s.id + '">' + esc(s.label) + ' (' + count + ')</button>';
-}).join('');
+  el('segments').querySelectorAll('[data-seg]').forEach(function (b) {
+    b.classList.toggle('active', b.getAttribute('data-seg') === state.segment);
+  });
 }
-function fillFilters() {
-function fill(id, values) {
-var sel = el(id);
-values.forEach(function (v) {
-var o = document.createElement('option');
-o.value = v; o.textContent = v;
-sel.appendChild(o);
-});
+function segmentMatch(r) {
+  switch (state.segment) {
+    case 'watchlist': return r.watchlist;
+    case 'farm': return r.decision === 'Farm now';
+    case 'verify': return r.decision === 'Verify first';
+    case 'early': return r.early;
+    case 'ready': return r.readiness && r.readiness.score >= 65;
+    case 'peer': return r.peer && r.peer.deviation >= 0.6 && r.peer.deviation <= 1.7;
+    default: return true;
+  }
 }
-fill('f-family', unique(rows.map(function (r) { return r.family; })));
-fill('f-category', unique(rows.map(function (r) { return r.category; })));
-var chains = [];
-rows.forEach(function (r) { (r.chains || []).forEach(function (c) { chains.push(c); }); });
-fill('f-chain', unique(chains));
+function filteredRows() {
+  var q = state.search.trim().toLowerCase();
+  var rows = ROWS.filter(function (r) {
+    if (!segmentMatch(r)) return false;
+    if (state.family && r.family !== state.family) return false;
+    if (state.category && r.category !== state.category) return false;
+    if (state.chain && (r.chains || []).indexOf(state.chain) < 0) return false;
+    if (state.decision && r.decision !== state.decision) return false;
+    if (q && r.name.toLowerCase().indexOf(q) < 0 && r.slug.toLowerCase().indexOf(q) < 0) return false;
+    return true;
+  });
+  return sortRows(rows, state.sort);
 }
-function unique(list) {
-var seen = {};
-return list.filter(function (v) { if (!v || seen[v]) return false; seen[v] = 1; return true; }).sort();
+function sortRows(rows, key) {
+  var out = rows.slice();
+  var by = {
+    rank: function (a, b) { return a.rank - b.rank; },
+    value: function (a, b) { return b.implied_value_usd - a.implied_value_usd; },
+    tvl: function (a, b) { return b.tvl_usd - a.tvl_usd; },
+    multiple: function (a, b) { return b.multiple - a.multiple; },
+    readiness: function (a, b) { return b.readiness.score - a.readiness.score; },
+    peer: function (a, b) { return Math.abs(Math.log(a.peer.deviation)) - Math.abs(Math.log(b.peer.deviation)); },
+    farmcost: function (a, b) { return a.farm.totalUsd - b.farm.totalUsd; },
+    bandwidth: function (a, b) { return (a.band80[1] / a.band80[0]) - (b.band80[1] / b.band80[0]); }
+  };
+  out.sort(function (a, b) {
+    var d = (by[key] || by.rank)(a, b);
+    return d !== 0 ? d : a.rank - b.rank;
+  });
+  return out;
 }
-function whyHtml(r) {
-var up = (r.why_up || []).map(function (w) {
-return '<span class="chip-up">▲ ' + esc(w.label) + ' ' + mult(w.factor) + '</span>';
-}).join('');
-var down = (r.why_down || []).map(function (w) {
-return '<span class="chip-down">▼ ' + esc(w.label) + ' ' + mult(w.factor) + '</span>';
-}).join('');
-if (!up && !down) return '';
-return '<div class="why"><span class="small muted">Why this rank:</span>' + up + down + '</div>';
+function renderBoard() {
+  var rows = filteredRows();
+  var limit = state.showAll ? rows.length : Math.min(50, rows.length);
+  var shown = rows.slice(0, limit);
+  el('board-meta').textContent = 'Showing ' + shown.length + ' of ' + rows.length +
+    (rows.length !== ROWS.length ? ' (filtered from ' + ROWS.length + ')' : '') +
+    ' · snapshot as of ' + (META.as_of || 'n/a') + ' · total implied ' + money(META.total_implied_usd || 0) +
+    ' · set aside as wrapped/staked products: ' + ((META.set_aside || []).reduce(function (s, x) { return s + x.count; }, 0)) +
+    ' · traded protocols teach the model, unranked';
+  el('board-body').innerHTML = shown.map(boardRowHtml).join('');
+  el('board-body').querySelectorAll('tr[data-slug]').forEach(function (tr) {
+    tr.addEventListener('click', function () { location.hash = '#detail/' + tr.getAttribute('data-slug'); });
+  });
+  var btn = el('show-all');
+  btn.style.display = rows.length > 50 && !state.showAll ? 'block' : 'none';
+  btn.textContent = 'Show all ' + rows.length + ' rows';
 }
-function scenarioChipsHtml(r) {
-var chips = (r.scenario_ranks || []).map(function (s) {
-return '<span class="sc">' + esc(s.label) + ' → <b>#' + s.rank + '</b> · ' + usd(s.value_usd) + '</span>';
-}).join('');
-return '<div class="scen-chips"><span class="small muted">Scenario ranks:</span>' + chips + '</div>';
+function boardRowHtml(r) {
+  var chg = r.change_7d == null ? '<span class="flat">n/a</span>' : '<span class="' + (r.change_7d > 0 ? 'pos' : r.change_7d < 0 ? 'neg' : 'flat') + '">' + pct1(r.change_7d) + '</span>';
+  var sub = esc(r.category) + ' · ' + esc((r.chains || []).slice(0, 2).join(', ')) + ((r.chains || []).length > 2 ? ' +' + (r.chains.length - 2) : '') + (r.watchlist ? ' · watchlist' : r.early ? ' · early' : '');
+  return '<tr data-slug="' + esc(r.slug) + '">' +
+    '<td class="num">' + r.rank + '</td>' +
+    '<td><div class="pname">' + esc(r.name) + '</div><div class="psub">' + sub + '</div></td>' +
+    '<td>' + decisionPill(r.decision) + '<div class="psub">grade ' + esc(r.grade) + ' · ' + esc(r.riskLevel) + ' risk</div></td>' +
+    '<td class="num val">' + money(r.implied_value_usd) + '<div class="psub">80% ' + money(r.band80[0]) + '–' + money(r.band80[1]) + '</div></td>' +
+    '<td class="num">' + num2(r.multiple) + 'x</td>' +
+    '<td class="num">' + money(r.tvl_usd) + '</td>' +
+    '<td class="num">' + chg + '</td>' +
+    '<td>' + readinessMeter(r.readiness.score) + '</td>' +
+    '<td>' + peerCell(r.peer) + '</td>' +
+    '<td>' + r.rankRange[0] + '–' + r.rankRange[1] + '</td>' +
+    '<td class="num">' + money(r.farm.totalUsd) + '<div class="psub">' + r.farm.weeks + ' wks · ' + r.farm.minutesPerWeek + ' min/wk</div></td>' +
+    '</tr>';
+}
+
+// ---
+// Detail view: scenarios, waterfall, peers, readiness, risk flags,
+// invalidation triggers, sensitivity and the farm plan.
+// ---
+function renderDetail(slug) {
+  var r = bySlug[slug] || ROWS[0];
+  if (!r) { el('view-detail').innerHTML = '<p>No protocols on this board.</p>'; return; }
+  var scen = r.scenarios.map(function (s) {
+    return '<div class="scen' + (s.id === 'base' ? ' base' : '') + '"><div class="sc-label">' + esc(s.label) + ' scenario</div>' +
+      '<div class="sc-val">' + money(s.valueUsd) + '</div><div class="sc-rank">rank ' + s.rank + '</div>' +
+      '<div class="sc-why">' + esc(s.assumption) + '</div></div>';
+  }).join('');
+  var sens = r.sensitivity
+    ? '<div class="card"><h3>Rank sensitivity (repriced through the model)</h3><dl class="kv">' +
+      '<dt>TVL rise to gain 10 ranks</dt><dd>' + (r.sensitivity.upTvlPct == null ? 'not reachable within 40x TVL' : '+' + r.sensitivity.upTvlPct + '%') + '</dd>' +
+      '<dt>TVL fall to lose 10 ranks</dt><dd>' + (r.sensitivity.downTvlPct == null ? 'n/a' : '−' + r.sensitivity.downTvlPct + '%') + '</dd>' +
+      '<dt>7-day growth move to gain 10 ranks</dt><dd>' + (r.sensitivity.upGrowthPp == null ? 'not reachable within ±160 points' : (r.sensitivity.upGrowthPp >= 0 ? '+' : '') + r.sensitivity.upGrowthPp + ' points vs tide (signed: the model prices surges mean-reverting)') + '</dd></dl>' +
+      '<p>Solved by bisection on the fitted model.</p></div>'
+    : '';
+  el('view-detail').innerHTML =
+    '<button type="button" class="back-btn" data-back>← Back to board</button>' +
+    '<div class="detail-head"><div><h2>#' + r.rank + ' ' + esc(r.name) + '</h2>' +
+    '<div class="detail-sub">' + esc(r.category) + ' · ' + esc(r.family) + ' · ' + esc((r.chains || []).join(', ')) + ' · records no token in the snapshot' + (r.watchlist ? ' · watchlist' : '') + '</div>' +
+    '<div style="margin-top:8px">' + decisionPill(r.decision) + ' ' + riskPill(r.riskLevel) + ' <span class="pill monitor">evidence grade ' + esc(r.grade) + '</span></div>' +
+    '<p style="color:var(--muted);max-width:640px;margin:9px 0 0">' + esc(r.decisionWhy) + '</p></div>' +
+    '<div class="detail-stats">' +
+    dstat('Implied value', money(r.implied_value_usd), num2(r.multiple) + 'x TVL') +
+    dstat('80% band', money(r.band80[0]) + '–' + money(r.band80[1]), '50% ' + money(r.band50[0]) + '–' + money(r.band50[1])) +
+    dstat('TVL', money(r.tvl_usd), '7d ' + (r.change_7d == null ? 'unreported' : pct1(r.change_7d))) +
+    dstat('Rank range', r.rankRange[0] + '–' + r.rankRange[1], 'bootstrap refits') +
+    dstat('Readiness', r.readiness.score + '/100', r.readiness.band + ' · not a launch odds') +
+    '</div></div>' +
+    '<div class="card" style="margin-top:14px"><h3>Scenario ranks — bear / base / bull repriced</h3><div class="scen-row">' + scen + '</div></div>' +
+    '<div class="grid2">' +
+    '<div class="card"><h3>Value waterfall — how the price is built</h3>' + waterfallHtml(r) +
+    '<p>Multipliers multiply to the implied value (rounding aside); the last row is the blind-residual recalibration.</p></div>' +
+    '<div class="card"><h3>Peer-median cross-check — seven traded peers</h3>' + peerTableHtml(r) + '</div>' +
+    '</div>' +
+    '<div class="grid2">' +
+    '<div class="card"><h3>Launch readiness — separate from value</h3>' + readinessHtml(r) +
+    '<p>Readiness blends age, scale, momentum, token norm and breadth. It ranks ripeness, never launch odds.</p></div>' +
+    '<div class="card"><h3>Risk flags — what the snapshot can see</h3>' + riskHtml(r) + '</div>' +
+    '</div>' +
+    '<div class="grid2">' +
+    '<div class="card"><h3>Invalidation triggers — thesis breakers</h3>' + triggersHtml(r) + '</div>' +
+    (sens || '<div class="card"><h3>Rank sensitivity</h3><p>Computed for the top 40 rows; below that cut the invalidation triggers carry the same information in level form.</p></div>') +
+    '</div>' +
+    '<div class="card" style="margin-top:14px"><h3>Farm plan — six costed steps</h3>' + costStripHtml(r) + checklistHtml(r, 'detail') +
+    '<p style="margin-top:10px"><button type="button" class="back-btn" data-checklist="' + esc(r.slug) + '">Open the dated checklist view →</button></p></div>' +
+    '<div class="card" style="margin-top:14px"><h3>Dated verification — incl. off-snapshot checks</h3>' + verifyHtml(r) + '</div>';
+  bindDetailButtons(el('view-detail'));
+}
+function dstat(k, v, s) {
+  return '<div class="dstat"><div class="k">' + esc(k) + '</div><div class="v">' + esc(v) + '</div><div class="s">' + esc(s) + '</div></div>';
+}
+function multText(mult) {
+  if (mult >= 1e6) return 'x' + (mult / 1e6).toFixed(2) + 'M';
+  if (mult >= 1e3) return 'x' + (mult / 1e3).toFixed(1) + 'K';
+  return 'x' + mult.toFixed(3);
 }
 function waterfallHtml(r) {
-var maxLog = 0.6;
-(r.waterfall || []).slice(1).forEach(function (w) {
-maxLog = Math.max(maxLog, Math.abs(Math.log(Math.max(w.factor, 1e-9))));
-});
-var rowsHtml = (r.waterfall || []).map(function (w, i) {
-if (i === 0) {
-return '<div class="wf-row"><span>' + esc(w.label) + '</span><b>' + usd(w.factor) + '</b></div>';
+  var maxAbs = 0;
+  r.waterfall.forEach(function (w) { maxAbs = Math.max(maxAbs, Math.abs(w.log)); });
+  if (maxAbs === 0) maxAbs = 1;
+  return r.waterfall.map(function (w) {
+    var mult = Math.exp(w.log);
+    var width = Math.max(2, (Math.abs(w.log) / maxAbs) * 100);
+    var neg = w.log < 0;
+    return '<div class="wf-row"><span>' + esc(w.label) + '</span>' +
+      '<div class="wf-track"><div class="wf-fill' + (neg ? ' neg' : '') + '" style="left:' + (neg ? 100 - width : 0) + '%;width:' + width + '%"></div></div>' +
+      '<span class="wf-mult">' + multText(mult) + '</span></div>';
+  }).join('');
 }
-var lg = Math.log(Math.max(w.factor, 1e-9));
-var half = 50;
-var wdt = Math.min(Math.abs(lg) / maxLog * half, half);
-var left = lg >= 0 ? half : half - wdt;
-var cls = lg > 0.02 ? 'up' : lg < -0.02 ? 'down' : 'flat';
-return '<div class="wf-row"><span>' + esc(w.label) + '</span><b>' + mult(w.factor) + '</b></div>' +
-'<div class="wf-bar"><span class="zero" style="left:50%"></span><i class="' + cls + '" style="left:' + left.toFixed(1) + '%;width:' + Math.max(wdt, 0.8).toFixed(1) + '%"></i></div>';
-}).join('');
-return '<div class="card"><h3>Value waterfall — how ' + usd(r.implied_value_usd) + ' is built</h3>' + rowsHtml +
-SM + 'Base × factors = implied value (centre = ×1.00). Elasticity: ' + num(r.elasticity, 3) +
-' — a 10% TVL rise moves value about ' + pct(r.elasticity * 10, 1) + '. Category rank ' + pct(r.tvl_pct_cat * 100, 0) +
-' · tide ' + pct(r.tide) + ' · growth vs tide ' + (r.rel_growth == null ? 'unreported' : pct(r.rel_growth)) + '.</p></div>';
+function peerTableHtml(r) {
+  var peer = r.peer;
+  var head = '<p>Model <strong>' + money(r.implied_value_usd) + '</strong> vs peer-median <strong>' + money(peer.valueUsd) + '</strong> (' + num2(peer.multiple) + 'x TVL): deviation <strong>' + num2(peer.deviation) + 'x</strong>. ' +
+    (peer.deviation > 2.5 || peer.deviation < 0.4
+      ? 'The two prices disagree beyond the 2.5x flag line — one of them is missing something the snapshot does not carry.'
+      : 'The two independent prices agree within tolerance.') + '</p>';
+  var rows = (peer.peers || []).map(function (p) {
+    return '<tr><td>' + esc(p.name) + '</td><td class="num">' + money(p.tvlUsd) + '</td><td class="num">' + money(p.mcapUsd) + '</td><td class="num">' + num2(p.multiple) + 'x</td><td class="num">' + (p.blindMissX == null ? 'n/a' : 'x' + num2(p.blindMissX)) + '</td></tr>';
+  }).join('');
+  return head + '<table class="mini-table"><thead><tr><th>Traded peer</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">Multiple</th><th class="num">Blind miss</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    '<p>Peers are nearest by size, growth surprise and age, preferring the same family; blind miss is the model\'s leave-one-out error on that peer.</p>';
 }
-function peerHtml(r) {
-var maxMult = Math.max.apply(null, (r.peers || []).map(function (p) { return p.multiple; }).concat([0.01]));
-var body = (r.peers || []).map(function (p) {
-return '<tr><td>' + esc(p.name) + '<div class="psub">' + esc(p.slug) + '</div></td>' +
-'<td class="num">' + mult(p.multiple) + '<div class="meter"><i style="width:' + (p.multiple / maxMult * 100).toFixed(0) + '%"></i></div></td>' +
-'<td class="num">' + mult(Math.exp(p.blind_err)) + '</td></tr>';
-}).join('');
-return '<div class="card"><h3>Peer-median check</h3>' +
-'<p>Peers price ' + esc(r.name) + ' at <b>' + usd(r.peer_implied_usd) + '</b> (median multiple ' + mult(r.peer_median_multiple) +
-' × TVL); the model says ' + usd(r.implied_value_usd) + ' — <b>' + mult(r.peer_ratio) + '</b> of the peer price. Peers: five traded protocols closest in log-TVL.</p>' +
-'<table class="mini"><tr><th>Peer</th><th class="num">Traded multiple</th><th class="num">Its blind-test miss</th></tr>' + body + '</table>' +
-SM + '“Blind miss”: that peer\'s LOO error.</p></div>';
+function readinessHtml(r) {
+  var parts = [
+    ['Tokenless age', r.readiness.parts.age, r.age_days == null ? 'unreported' : r.age_days + ' days tracked'],
+    ['Scale percentile', r.readiness.parts.scale, money(r.tvl_usd) + ' TVL'],
+    ['Momentum vs tide', r.readiness.parts.momentum, r.change_7d == null ? 'priced at tide' : pct1(r.change_7d) + ' in 7 days'],
+    ['Category token norm', r.readiness.parts.tokenization, 'share of category recording a token'],
+    ['Chain breadth', r.readiness.parts.breadth, (r.chains || []).length + ' chains']
+  ];
+  return parts.map(function (p) {
+    return '<div class="part-row"><span>' + esc(p[0]) + '</span><div class="meter-track"><div class="meter-fill" style="width:' + Math.max(2, p[1] * 100) + '%"></div></div><span class="num">' + Math.round(p[1] * 100) + '</span></div>' +
+      '<div class="psub" style="margin:-2px 0 5px 159px">' + esc(p[2]) + '</div>';
+  }).join('') + '<p><strong>' + r.readiness.score + '/100 — ' + esc(r.readiness.band) + '.</strong> Weights: age 25%, scale 25%, momentum 20%, token norm 20%, breadth 10%.</p>';
 }
-function scenarioHtml(r) {
-var n = Math.max(rows.length, 1);
-var dots = (r.scenario_ranks || []).map(function (s) {
-return '<i style="left:' + (((s.rank - 1) / n) * 100).toFixed(1) + '%" title="' + esc(s.label) + ' #' + s.rank + '"></i>';
-}).join('');
-var body = (r.scenario_ranks || []).map(function (s) {
-return '<tr><td>' + esc(s.label) + '</td><td class="num">' + usd(s.value_usd) + '</td><td class="num">#' + s.rank + '</td></tr>';
-}).join('');
-var famBlind = ((R.fit || {}).family_blind || []).filter(function (f) { return f.family === r.family; })[0];
-var famEff = ((R.fit || {}).family_effects || []).filter(function (f) { return f.family === r.family; })[0];
-var famNote = famBlind
-? ' In ' + esc(r.family) + ' the blind typical miss is ' + mult(Math.exp(famBlind.medianAbsLogErr)) + ' (n=' + famBlind.n + ', Spearman ' + num(famBlind.spearman, 3) + ').'
-: ' This family has too few comparables for its own blind line, so the global band carries the row.';
-var slopeNote = famEff
-? ' Family slope ' + (famEff.slope_dev >= 0 ? '+' : '') + num(famEff.slope_dev, 3) + ' → elasticity ' + num(famEff.elasticity_100m, 3) + ' at $100M (global ' + num(((R.fit || {}).elasticity || {}).at_100m, 3) + ').'
-: '';
-return '<div class="card"><h3>Scenario ranks &amp; uncertainty</h3>' +
-'<p>Base rank <b>#' + r.rank + '</b> · scenarios <b>#' + r.rank_lo + '–#' + r.rank_hi + '</b> · bootstrap 10–90% <b>#' + r.boot_rank_lo + '–#' + r.boot_rank_hi + '</b> (24 refits).' + famNote + slopeNote + '</p>' +
-'<div class="dotplot"><b style="left:' + (((r.rank - 1) / n) * 100).toFixed(1) + '%"></b>' + dots + '</div>' +
-SM + 'Tick = base rank · dots = scenarios (1–' + n + ').</p>' +
-'<table class="mini"><tr><th>Scenario</th><th class="num">Value</th><th class="num">Rank</th></tr>' + body + '</table>' +
-SM + 'Bands: family blind residuals mixed toward global (weight n/(n+2)), widened 18% — coverage in Analysis. 50% band ' + usd(r.band50_lo_usd) + ' – ' + usd(r.band50_hi_usd) + '; 80% band ' + usd(r.band_lo_usd) + ' – ' + usd(r.band_hi_usd) + '.</p></div>';
+function riskHtml(r) {
+  var tail = '<p>Holder distribution, contract risk and wash volume are not in the snapshot: dated verification steps below, not invented scores.</p>';
+  if (!r.riskFlags || r.riskFlags.length === 0) {
+    return '<p class="no-flags">No snapshot-visible risk flags fire for this row.</p>' + tail;
+  }
+  return r.riskFlags.map(function (f) {
+    return '<div class="flag' + (f.weight >= 2 ? ' severe' : '') + '"><div class="fl-label">' + esc(f.label) + '</div><div class="fl-detail">' + esc(f.detail) + '</div></div>';
+  }).join('') + tail;
 }
-function sensHtml(r) {
-if (r.sens_up10_tvl_pct == null && r.sens_down10_tvl_pct == null && r.sens_up10_growth_pp == null && r.sens_down10_growth_pp == null) return '';
-function cell(v, unit) { return v == null ? 'unreachable' : pct(v, 1).replace('%', unit); }
-return '<div class="card"><h3>What moves this rank ±10</h3>' +
-'<table class="mini"><tr><th>Move</th><th class="num">TVL change</th><th class="num">7d growth change</th></tr>' +
-'<tr><td>Up 10 ranks</td><td class="num">' + cell(r.sens_up10_tvl_pct, '%') + '</td><td class="num">' + cell(r.sens_up10_growth_pp, 'pp') + '</td></tr>' +
-'<tr><td>Down 10 ranks</td><td class="num">' + cell(r.sens_down10_tvl_pct, '%') + '</td><td class="num">' + cell(r.sens_down10_growth_pp, 'pp') + '</td></tr></table>' +
-SM + 'Solved on the fitted model (TVL re-priced, percentile held; growth via tanh + log + tide). Growth prices negative — hot growth mean-reverts blind, so cooling can lift a rank.</p></div>';
+function triggersHtml(r) {
+  return r.triggers.map(function (t) {
+    return '<div class="trigger"><div><div class="t-label">' + esc(t.label) + '</div><div class="t-level">' + esc(t.level) + '</div></div><div class="t-dist">' + esc(t.distance) + '</div></div>';
+  }).join('');
 }
-function killHtml(r) {
-return '<div class="card"><h3>Kill switches</h3>' + (r.kill_switches || []).map(function (k) {
-var bar = k.dist_pct == null ? '' :
-'<div class="distbar"><i style="width:' + Math.min(Math.abs(k.dist_pct), 100).toFixed(0) + '%"></i></div>' +
-'<div class="small muted">TVL must fall ' + Math.abs(k.dist_pct).toFixed(1) + '% to trip this switch.</div>';
-return '<div class="kill"><div class="kt">' + esc(k.trigger) + '</div>' +
-'<div>Level: <b>' + esc(k.level) + '</b> · ' + esc(k.distance) + '</div>' + bar +
-'<div class="muted">Action: ' + esc(k.action) + '</div></div>';
-}).join('') + '</div>';
+function costStripHtml(r) {
+  var f = r.farm;
+  return '<div class="cost-strip">' +
+    '<div class="cstat"><div class="k">Capital</div><div class="v">' + money(f.capitalUsd) + '</div></div>' +
+    '<div class="cstat"><div class="k">Gas budget</div><div class="v">' + money(f.gasUsd) + '</div></div>' +
+    '<div class="cstat"><div class="k">All-in</div><div class="v">' + money(f.totalUsd) + '</div></div>' +
+    '<div class="cstat"><div class="k">Time</div><div class="v">' + f.minutesPerWeek + ' min/week</div></div>' +
+    '<div class="cstat"><div class="k">Window</div><div class="v">' + f.weeks + ' weeks</div></div>' +
+    '<div class="cstat"><div class="k">Chain</div><div class="v">' + esc(f.primaryChain) + '</div></div>' +
+    '<div class="cstat"><div class="k">Week-4 gate</div><div class="v">' + esc(f.gateDate) + '</div></div>' +
+    '</div><p>' + esc(f.gasNote) + '. Tiers: Farm now $1,000, Watch $250, Verify first / Monitor $100 test — size up only after the week-4 gate.</p>';
+}
+function checklistHtml(r, scope) {
+  var key = scope + ':' + r.slug;
+  var done = state.checked[key] || {};
+  var items = r.farm_steps.map(function (step, i) {
+    var isDone = !!done[i];
+    return '<li class="' + (isDone ? 'done' : '') + '"><input type="checkbox" data-check="' + key + ':' + i + '"' + (isDone ? ' checked' : '') + '><span class="step-text"><strong>Step ' + (i + 1) + '.</strong> ' + esc(step) + '</span></li>';
+  }).join('');
+  var doneCount = Object.keys(done).filter(function (k) { return done[k]; }).length;
+  return '<div class="check-progress"><div class="check-progress-fill" style="width:' + (r.farm_steps.length ? (doneCount / r.farm_steps.length) * 100 : 0) + '%"></div></div>' +
+    '<p>' + doneCount + ' of ' + r.farm_steps.length + ' steps checked (a local reading aid; the farm happens on-chain from your own wallet).</p>' +
+    '<ul class="checklist">' + items + '</ul>';
 }
 function verifyHtml(r) {
-var items = (r.verify_items || []).map(function (v, i) {
-return '<li><input type="checkbox" id="vf-' + esc(r.slug) + '-' + i + '"><span class="when">' + esc(v.date) + '</span>' +
-'<label for="vf-' + esc(r.slug) + '-' + i + '">' + esc(v.label) + ' <span class="lvl">— check: ' + esc(v.level) + '</span> <span class="faint">(~' + v.minutes + ' min)</span></label></li>';
-}).join('');
-return '<div class="card"><h3>Dated verification checklist</h3><ul class="check">' + items + '</ul>' +
-SM + 'Dates from the snapshot (' + esc(R.meta.as_of || '') + ').</p></div>';
+  return r.verify.map(function (v) {
+    return '<div class="verify-item"><span class="verify-date">' + esc(v.date) + '</span><span class="verify-task">' + esc(v.task) + '</span></div>';
+  }).join('');
 }
-function farmHtml(r) {
-var steps = (r.farm_detail || []).map(function (d, i) {
-return '<div class="step"><div class="st">' + (i + 1) + '. ' + esc(d.title) + ' <span class="faint">(week ' + d.week + ')</span></div>' +
-'<div class="sx">' + esc(d.text) + '</div>' +
-'<span class="chip">cost <b>' + usdFull(d.cost_usd) + '</b> gas/fees</span>' +
-'<span class="chip">time <b>~' + d.minutes + ' min</b></span></div>';
-}).join('');
-var checks = (r.checklist || []).map(function (c, i) {
-return '<li><input type="checkbox" id="ck-' + esc(r.slug) + '-' + i + '"><span class="when">' + esc(c.date) + '</span>' +
-'<label for="ck-' + esc(r.slug) + '-' + i + '">' + esc(c.label) + ' <span class="faint">(~' + c.minutes + ' min)</span></label></li>';
-}).join('');
-return '<div class="card"><h3>Costed farm plan — ' + usdFull(r.farm_total_cost_usd) + ' gas/fees · ~' + r.farm_total_minutes + ' min over 6 weeks</h3>' + steps +
-SM + 'Costs are gas/fee estimates; capital stays yours. No airdrop is promised.</p></div>' +
-'<div class="card"><h3>Dated farm checklist</h3><ul class="check">' + checks + '</ul>' +
-SM + 'Dates from the snapshot (' + esc(R.meta.as_of || '') + '); week-4 gate = size-up decision.</p></div>';
+function bindDetailButtons(root) {
+  var back = root.querySelector('[data-back]');
+  if (back) back.addEventListener('click', function () { location.hash = '#board'; });
+  var cl = root.querySelector('[data-checklist]');
+  if (cl) cl.addEventListener('click', function () { location.hash = '#checklist/' + cl.getAttribute('data-checklist'); });
+  root.querySelectorAll('[data-check]').forEach(function (box) {
+    box.addEventListener('change', function () {
+      var parts = box.getAttribute('data-check').split(':');
+      var key = parts[0] + ':' + parts[1];
+      var idx = parts[2];
+      state.checked[key] = state.checked[key] || {};
+      state.checked[key][idx] = box.checked;
+      if (state.view === 'checklist') renderChecklist(state.checklistSlug);
+      else renderDetail(state.detailSlug);
+    });
+  });
 }
-function renderDetail(slug) {
-var r = bySlug[slug];
-if (!r) { showView('board'); return; }
-el('view-detail').innerHTML =
-'<div class="detail-head"><div>' +
-'<button type="button" class="backbtn" data-back="1">← Back to board</button>' +
-'<h2 style="margin-top:10px">#' + r.rank + ' · ' + esc(r.name) + ' ' + decisionBadge(r.decision) +
-(r.watchlist ? ' <span class="badge b-wl">watchlist</span>' : '') + ' <span class="badge b-grade">grade ' + esc(r.grade) + '</span></h2>' +
-'<p class="muted">' + esc(r.category) + ' · ' + esc(r.family) + ' · ' + esc((r.chains || []).join(', ')) + ' · ' + ageText(r.age_days) +
-(r.listed_at ? ' (tracked since ' + esc(r.listed_at) + ')' : '') + '</p>' +
-'<p><b style="font-size:22px;color:var(--teal)">' + usd(r.implied_value_usd) + '</b> implied value · ' + mult(r.multiple) + ' TVL · TVL ' + usd(r.tvl_usd) + ' · 7d ' + pct(r.change_7d) + '</p>' +
-SM + '50% band ' + usd(r.band50_lo_usd) + ' – ' + usd(r.band50_hi_usd) + ' · bootstrap ranks #' + r.boot_rank_lo + '–#' + r.boot_rank_hi +
-' · peer check ' + mult(r.peer_ratio) + ' · readiness ' + num(r.readiness, 2) + ' · farm plan ' + usdFull(r.farm_total_cost_usd) + ' / ~' + r.farm_total_minutes + ' min</p>' +
-scenarioChipsHtml(r) +
-whyHtml(r) +
-'</div></div>' +
-'<div class="grid2"><div>' + waterfallHtml(r) + peerHtml(r) + '</div><div>' + scenarioHtml(r) + sensHtml(r) + killHtml(r) + '</div></div>' +
-verifyHtml(r) +
-farmHtml(r);
-showView('detail');
-window.scrollTo(0, 0);
+
+// ---
+// Checklist view: the farm plan as a dated, costed checklist with
+// the invalidation triggers and verification dates beside it.
+// ---
+function renderChecklist(slug) {
+  var r = bySlug[slug] || ROWS[0];
+  if (!r) { el('view-checklist').innerHTML = '<p>No protocols on this board.</p>'; return; }
+  el('view-checklist').innerHTML =
+    '<button type="button" class="back-btn" data-back>← Back to board</button>' +
+    '<div class="detail-head"><div><h2>Farm checklist — #' + r.rank + ' ' + esc(r.name) + '</h2>' +
+    '<div class="detail-sub">' + esc(r.category) + ' on ' + esc(r.farm.primaryChain) + ' · implied ' + money(r.implied_value_usd) + ' (' + num2(r.multiple) + 'x TVL) · readiness ' + r.readiness.score + '/100</div>' +
+    '<div style="margin-top:8px">' + decisionPill(r.decision) + ' ' + riskPill(r.riskLevel) + '</div>' +
+    '<p style="color:var(--muted);max-width:680px;margin:9px 0 0">' + esc(r.decisionWhy) + ' Work the steps in order; the week-4 gate (' + esc(r.farm.gateDate) + ') decides continuation.</p></div>' +
+    '<div class="detail-stats">' +
+    dstat('All-in cost', money(r.farm.totalUsd), money(r.farm.capitalUsd) + ' capital + ' + money(r.farm.gasUsd) + ' gas') +
+    dstat('Time', r.farm.minutesPerWeek + ' min/week', r.farm.txCount + ' transactions over ' + r.farm.weeks + ' weeks') +
+    dstat('80% band', money(r.band80[0]) + '–' + money(r.band80[1]), 'peer check ' + num2(r.peer.deviation) + 'x') +
+    '</div></div>' +
+    '<div class="grid2">' +
+    '<div class="card"><h3>Six steps, in order</h3>' + costStripHtml(r) + checklistHtml(r, 'checklist') + '</div>' +
+    '<div><div class="card"><h3>Invalidation triggers — stop conditions</h3>' + triggersHtml(r) + '</div>' +
+    '<div class="card" style="margin-top:14px"><h3>Dated verification</h3>' + verifyHtml(r) + '</div>' +
+    '<div class="card" style="margin-top:14px"><h3>Scenario ranks</h3><div class="scen-row">' + r.scenarios.map(function (s) {
+      return '<div class="scen' + (s.id === 'base' ? ' base' : '') + '"><div class="sc-label">' + esc(s.label) + '</div><div class="sc-val">' + money(s.valueUsd) + '</div><div class="sc-rank">rank ' + s.rank + '</div></div>';
+    }).join('') + '</div><p>The bear scenario is the sizing case: if the farm only makes sense at the bull value, it does not make sense.</p></div></div>' +
+    '</div>' +
+    '<p style="margin-top:12px"><button type="button" class="back-btn" data-detail="' + esc(r.slug) + '">Full detail: waterfall, peers, sensitivity →</button></p>';
+  bindDetailButtons(el('view-checklist'));
+  var det = el('view-checklist').querySelector('[data-detail]');
+  if (det) det.addEventListener('click', function () { location.hash = '#detail/' + det.getAttribute('data-detail'); });
 }
-function scatterSvg() {
-var pts = rows.map(function (r) { return { x: Math.log(Math.max(r.tvl_usd, 1)), y: Math.log(Math.max(r.implied_value_usd, 1)), r: r }; });
-if (pts.length === 0) return '';
-var xs = pts.map(function (p) { return p.x; }), ys = pts.map(function (p) { return p.y; });
-var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
-var W = 640, H = 300, pad = 34;
-function sx(x) { return pad + ((x - x0) / (x1 - x0 || 1)) * (W - pad * 2); }
-function sy(y) { return H - pad - ((y - y0) / (y1 - y0 || 1)) * (H - pad * 2); }
-var circles = pts.map(function (p) {
-var fill = p.r.decision === 'Farm now' ? '#4ade80' : p.r.watchlist ? '#60a5fa' : '#2dd4bf';
-return '<circle cx="' + sx(p.x).toFixed(1) + '" cy="' + sy(p.y).toFixed(1) + '" r="3" fill="' + fill + '" opacity="0.75"><title>' + esc(p.r.name) + '</title></circle>';
-}).join('');
-return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="TVL against implied value">' +
-'<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="#0a1730"/>' + circles +
-'<text x="' + (W / 2) + '" y="' + (H - 8) + '" fill="#9db4d4" font-size="11" text-anchor="middle">log TVL →</text>' +
-'<text x="12" y="' + (H / 2) + '" fill="#9db4d4" font-size="11" transform="rotate(-90 12 ' + (H / 2) + ')" text-anchor="middle">log implied value →</text></svg>' +
-SM + 'Green = Farm now · blue = watchlist · teal = early. Value bends with TVL, not a straight multiple.</p>';
+
+// ---
+// Analysis: calibration, coverage by family, the size/multiple
+// scatter, term prices and elasticities — all blind numbers.
+// ---
+function calibrationChart() {
+  var bins = FIT.calibration || [];
+  if (!bins.length) return '<p>No calibration data on this snapshot.</p>';
+  var maxRatio = 1;
+  bins.forEach(function (b) { maxRatio = Math.max(maxRatio, b.ratio, 1 / Math.max(0.05, b.ratio)); });
+  var w = 560, h = 210, padL = 44, padB = 26, padT = 12;
+  var bw = (w - padL - 10) / bins.length;
+  var y = function (ratio) {
+    var t = Math.log(Math.max(0.05, ratio)) / Math.log(maxRatio);
+    return padT + (1 - (t + 1) / 2) * (h - padB - padT);
+  };
+  var midY = y(1);
+  var bars = bins.map(function (b, i) {
+    var top = Math.min(midY, y(b.ratio));
+    var height = Math.max(2, Math.abs(y(b.ratio) - midY));
+    var fill = b.ratio >= 0.8 && b.ratio <= 1.25 ? '#2dd4bf' : '#fbbf24';
+    return '<rect x="' + (padL + i * bw + 3) + '" y="' + top + '" width="' + (bw - 6) + '" height="' + height + '" fill="' + fill + '" rx="2"></rect>' +
+      '<text x="' + (padL + i * bw + bw / 2) + '" y="' + (h - 8) + '" fill="#64769a" font-size="10" text-anchor="middle">' + b.bin + '</text>' +
+      '<text x="' + (padL + i * bw + bw / 2) + '" y="' + (top - 3) + '" fill="#93a5c4" font-size="9.5" text-anchor="middle">' + b.ratio.toFixed(2) + '</text>';
+  }).join('');
+  return '<svg viewBox="0 0 ' + w + ' ' + h + '" width="100%" role="img" aria-label="Calibration deciles">' +
+    '<line x1="' + padL + '" y1="' + midY + '" x2="' + (w - 6) + '" y2="' + midY + '" stroke="#2a3d63" stroke-dasharray="4 3"></line>' +
+    '<text x="6" y="' + (midY + 3) + '" fill="#64769a" font-size="10">1.0</text>' + bars + '</svg>' +
+    '<div class="chart-note">Blind calibration: comparables sorted by leave-one-out prediction into ten bins; bars are median predicted / median actual market cap. 1.0 is perfect level calibration.</div>';
 }
-function blindScatterSvg() {
-var comps = R.comparables || [];
-if (comps.length === 0) return '';
-var pts = comps.map(function (c) { return { x: Math.log(Math.max(c.loo_pred_usd, 1)), y: Math.log(Math.max(c.mcap_usd, 1)), c: c }; });
-var xs = pts.map(function (p) { return p.x; }), ys = pts.map(function (p) { return p.y; });
-var lo = Math.min(Math.min.apply(null, xs), Math.min.apply(null, ys));
-var hi = Math.max(Math.max.apply(null, xs), Math.max.apply(null, ys));
-var W = 640, H = 300, pad = 34;
-function sx(x) { return pad + ((x - lo) / (hi - lo || 1)) * (W - pad * 2); }
-function sy(y) { return H - pad - ((y - lo) / (hi - lo || 1)) * (H - pad * 2); }
-var circles = pts.map(function (p) {
-return '<circle cx="' + sx(p.x).toFixed(1) + '" cy="' + sy(p.y).toFixed(1) + '" r="3" fill="#fbbf24" opacity="0.7"><title>' + esc(p.c.name) + '</title></circle>';
-}).join('');
-return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Blind predicted against actual market cap">' +
-'<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="#0a1730"/>' +
-'<line x1="' + sx(lo).toFixed(1) + '" y1="' + sy(lo).toFixed(1) + '" x2="' + sx(hi).toFixed(1) + '" y2="' + sy(hi).toFixed(1) + '" stroke="#2dd4bf" stroke-width="1.5"/>' + circles +
-'<text x="' + (W / 2) + '" y="' + (H - 8) + '" fill="#9db4d4" font-size="11" text-anchor="middle">log blind prediction (leave-one-out) →</text>' +
-'<text x="12" y="' + (H / 2) + '" fill="#9db4d4" font-size="11" transform="rotate(-90 12 ' + (H / 2) + ')" text-anchor="middle">log actual market cap →</text></svg>' +
-SM + 'Each dot: a traded protocol priced blind; teal line = perfect call. The scatter is the error the bands are built from.</p>';
+function scatterChart() {
+  var pts = FIT.scatter || [];
+  if (!pts.length) return '<p>No scatter data on this snapshot.</p>';
+  var w = 560, h = 250, padL = 46, padB = 30, padT = 12, padR = 10;
+  var ltMin = 15, ltMax = 24, lmMin = -3.5, lmMax = 3.5;
+  var x = function (lt) { return padL + ((lt - ltMin) / (ltMax - ltMin)) * (w - padL - padR); };
+  var y = function (lm) { return padT + (1 - (lm - lmMin) / (lmMax - lmMin)) * (h - padB - padT); };
+  var dots = pts.map(function (p) {
+    return '<circle cx="' + x(p.lt).toFixed(1) + '" cy="' + y(p.logMultiple).toFixed(1) + '" r="2.6" fill="#5eead4" fill-opacity="0.55"></circle>';
+  }).join('');
+  var boardDots = ROWS.slice(0, 60).map(function (r) {
+    return '<circle cx="' + x(Math.log(Math.max(1, r.tvl_usd))).toFixed(1) + '" cy="' + y(Math.log(Math.max(0.01, r.multiple))).toFixed(1) + '" r="3" fill="#fbbf24" fill-opacity="0.85"></circle>';
+  }).join('');
+  var grid = [16, 18, 20, 22].map(function (lt) {
+    return '<line x1="' + x(lt) + '" y1="' + padT + '" x2="' + x(lt) + '" y2="' + (h - padB) + '" stroke="#1e2c47"></line><text x="' + x(lt) + '" y="' + (h - 10) + '" fill="#64769a" font-size="10" text-anchor="middle">' + money(Math.exp(lt)) + '</text>';
+  }).join('') + [-2, 0, 2].map(function (lm) {
+    return '<line x1="' + padL + '" y1="' + y(lm) + '" x2="' + (w - padR) + '" y2="' + y(lm) + '" stroke="#1e2c47"></line><text x="8" y="' + (y(lm) + 3) + '" fill="#64769a" font-size="10">' + Math.exp(lm).toFixed(1) + 'x</text>';
+  }).join('');
+  return '<svg viewBox="0 0 ' + w + ' ' + h + '" width="100%" role="img" aria-label="Size against multiple scatter">' + grid +
+    '<line x1="' + padL + '" y1="' + y(0) + '" x2="' + (w - padR) + '" y2="' + y(0) + '" stroke="#2a3d63" stroke-dasharray="4 3"></line>' + dots + boardDots + '</svg>' +
+    '<div class="chart-note">Teal: traded comparables (actual multiple vs TVL). Amber: the board\'s top 60 implied multiples, priced inside the traded cloud.</div>';
 }
-function calibSvg() {
-var cal = (R.fit || {}).calibration || [];
-if (!cal.length) return '';
-var W = 640, H = 220, pad = 36;
-var vals = cal.map(function (c) { return Math.log(Math.max(c.medianPredicted, 1)); }).concat(cal.map(function (c) { return Math.log(Math.max(c.medianActual, 1)); }));
-var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
-function sx(x) { return pad + ((x - lo) / (hi - lo || 1)) * (W - pad * 2); }
-function sy(y) { return H - pad + 8 - ((y - lo) / (hi - lo || 1)) * (H - pad * 2); }
-var pts = cal.map(function (c) {
-var x = sx(Math.log(Math.max(c.medianPredicted, 1))), y = sy(Math.log(Math.max(c.medianActual, 1)));
-return '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="5" fill="#2dd4bf"><title>Decile ' + c.bin + ': pred ' + usd(c.medianPredicted) + ' vs actual ' + usd(c.medianActual) + ' (' + mult(c.ratio) + ')</title></circle>' +
-'<text x="' + x.toFixed(1) + '" y="' + (y - 9).toFixed(1) + '" fill="#9db4d4" font-size="10" text-anchor="middle">' + c.bin + '</text>';
-}).join('');
-return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Calibration deciles: predicted against actual">' +
-'<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="#0a1730"/>' +
-'<line x1="' + sx(lo).toFixed(1) + '" y1="' + sy(lo).toFixed(1) + '" x2="' + sx(hi).toFixed(1) + '" y2="' + sy(hi).toFixed(1) + '" stroke="#fbbf24" stroke-width="1.5"/>' + pts +
-'<text x="' + (W / 2) + '" y="' + (H - 6) + '" fill="#9db4d4" font-size="11" text-anchor="middle">log median predicted (blind) →</text>' +
-'<text x="12" y="' + (H / 2) + '" fill="#9db4d4" font-size="11" transform="rotate(-90 12 ' + (H / 2) + ')" text-anchor="middle">log median actual →</text></svg>' +
-SM + 'One dot per decile; amber = perfect level.</p>';
+function familyTable() {
+  var fams = FIT.families || [];
+  var rows = fams.map(function (f) {
+    return '<tr><td>' + esc(f.family) + '</td><td class="num">' + f.comparables + '</td><td class="num">x' + num2(f.blindMissX) + '</td><td class="num">' + Math.round(f.cover80 * 100) + '%</td><td class="num">' + f.boardRows + '</td><td class="num">' + money(f.totalImpliedUsd) + '</td><td>' + (f.topSlug ? '<a href="#detail/' + esc(f.topSlug) + '">' + esc(f.topName) + '</a>' : '—') + '</td></tr>';
+  }).join('');
+  return '<table class="mini-table"><thead><tr><th>Family</th><th class="num">Traded peers</th><th class="num">Blind miss</th><th class="num">80% cover</th><th class="num">Board rows</th><th class="num">Implied total</th><th>Top pick</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+    '<p>Blind miss is the typical factor off for that family in leave-one-out tests; coverage is honest (each comparable held out of its own band).</p>';
 }
-function covChartHtml() {
-var list = (((R.fit || {}).error_dist || {}).famCoverByFamily || []).filter(function (f) { return f.n >= 5; });
-if (!list.length) return '';
-var bars = list.map(function (f) {
-return '<div class="bar-row"><span class="bl">' + esc(f.family) + ' (n=' + f.n + ')</span><div class="bar-track"><div class="bar-fill" style="width:' + (f.cover80 * 100).toFixed(1) + '%"></div><i style="left:80%"></i></div><span class="bl">' + pctPlain(f.cover80 * 100) + '</span></div>';
-}).join('');
-return '<h4>80% band coverage by family (tick = 80% label)</h4>' + bars +
-SM + 'Each comparable checked against bands built from the others only. Bars at the tick = the band means what it says.</p>';
-}
-function familySectionsHtml() {
-var fit = R.fit || {};
-var blind = {}; (fit.family_blind || []).forEach(function (f) { blind[f.family] = f; });
-var cov = {}; ((fit.error_dist || {}).famCoverByFamily || []).forEach(function (f) { cov[f.family] = f; });
-var fams = {};
-rows.forEach(function (r) { (fams[r.family] = fams[r.family] || []).push(r); });
-var cards = Object.keys(fams).sort().map(function (fam) {
-var list = fams[fam].slice().sort(function (a, b) { return a.rank - b.rank; });
-var b = blind[fam], c = cov[fam];
-var head = b ? 'Typical miss <b>' + mult(Math.exp(b.medianAbsLogErr)) + '</b> · Spearman ' + num(b.spearman, 3) + ' (n=' + b.n + ')' : 'Too few comparables for its own blind line — global band applies';
-var covLine = c ? ' · band coverage ' + pctPlain(c.cover50 * 100) + '/' + pctPlain(c.cover80 * 100) + ' (50%/80%)' : '';
-var picks = list.slice(0, 3).map(function (r) {
-var why = (r.why_up || [])[0] ? esc(r.why_up[0].label) + ' ' + mult(r.why_up[0].factor) : 'size-led';
-return '<tr data-open="' + esc(r.slug) + '"><td class="num">#' + r.rank + '</td><td><b>' + esc(r.name) + '</b><div class="psub">' + why + ' · peers ' + mult(r.peer_ratio) + '</div></td><td class="num">' + usd(r.implied_value_usd) + '</td><td>' + decisionBadge(r.decision) + '</td></tr>';
-}).join('');
-return '<div class="card fam-card"><h3>' + esc(fam) + ' — ' + list.length + ' rows</h3><p class="small">' + head + covLine + '.</p>' +
-'<table class="mini">' + picks + '</table></div>';
-}).join('');
-return '<h3 class="fam-title">Families — blind accuracy &amp; top picks</h3><div class="fam-grid">' + cards + '</div>';
-}
-function sensTableHtml() {
-var list = rows.slice(0, 20).filter(function (r) { return r.sens_up10_tvl_pct != null || r.sens_down10_tvl_pct != null; });
-if (!list.length) return '';
-function cell(v, unit) { return v == null ? '—' : pct(v, 1).replace('%', unit); }
-var body = list.map(function (r) {
-return '<tr data-open="' + esc(r.slug) + '"><td class="num">#' + r.rank + '</td><td>' + esc(r.name) + '</td><td class="num">' + cell(r.sens_up10_tvl_pct, '%') + '</td><td class="num">' + cell(r.sens_down10_tvl_pct, '%') + '</td><td class="num">' + cell(r.sens_up10_growth_pp, 'pp') + '</td><td class="num">' + cell(r.sens_down10_growth_pp, 'pp') + '</td></tr>';
-}).join('');
-return '<div class="card"><h3>Sensitivity — top 20, ±10 ranks</h3>' +
-'<table class="mini"><tr><th class="num">#</th><th>Protocol</th><th class="num">TVL ↑10</th><th class="num">TVL ↓10</th><th class="num">Growth ↑10</th><th class="num">Growth ↓10</th></tr>' + body + '</table>' +
-SM + 'TVL re-priced through the model; growth via tanh + log + tide (negative price). “—” = unreachable.</p></div>';
+function termTable() {
+  var terms = (FIT.terms || []).slice().sort(function (a, b) { return b.delta - a.delta; });
+  var maxD = 0.0001;
+  terms.forEach(function (t) { maxD = Math.max(maxD, Math.abs(t.delta)); });
+  return terms.map(function (t) {
+    var w = Math.max(2, (Math.abs(t.delta) / maxD) * 100);
+    return '<div class="term-row"><span>' + esc(t.label) + '</span><div class="wf-track"><div class="wf-fill' + (t.delta < 0 ? ' neg' : '') + '" style="left:0;width:' + w + '%"></div></div><span class="num">' + (t.delta >= 0 ? '+' : '') + num4(t.delta) + '</span></div>';
+  }).join('') + '<p>Each bar is the rise in leave-one-out median |log err| when that term is dropped and the procedure refits blind. A negative bar would mean dropping helps; such terms stay only where the value-model criterion expects them.</p>';
 }
 function renderAnalysis() {
-var fit = R.fit || {};
-var ed = fit.error_dist || { bins: [] };
-var maxBin = Math.max.apply(null, (ed.bins || []).map(function (b) { return b.n; }).concat([1]));
-var bars = (ed.bins || []).map(function (b) {
-return '<div class="bar-row"><span class="bl">' + esc(b.label) + ' (' + b.n + ')</span><div class="bar-track"><div class="bar-fill" style="width:' + ((b.n / maxBin) * 100).toFixed(1) + '%"></div></div></div>';
-}).join('');
-var calib = (fit.calibration || []).map(function (c) {
-return '<tr><td>' + c.bin + '</td><td class="num">' + c.n + '</td><td class="num">' + usd(c.medianPredicted) + '</td><td class="num">' + usd(c.medianActual) + '</td><td class="num">' + mult(c.ratio) + '</td></tr>';
-}).join('');
-var famBlind = (fit.family_blind || []).map(function (f) {
-return '<tr><td>' + esc(f.family) + '</td><td class="num">' + f.n + '</td><td class="num">' + mult(Math.exp(f.medianAbsLogErr)) + '</td><td class="num">' + num(f.spearman, 3) + '</td></tr>';
-}).join('');
-var famElas = (fit.family_effects || []).slice().sort(function (a, b) { return b.elasticity_100m - a.elasticity_100m; }).map(function (f) {
-return '<tr><td>' + esc(f.family) + '</td><td class="num">' + (f.slope_dev >= 0 ? '+' : '') + num(f.slope_dev, 3) + '</td><td class="num">' + num(f.elasticity_100m, 3) + '</td><td class="num">' + mult(Math.exp(f.effect)) + '</td><td class="num">' + f.n + '</td></tr>';
-}).join('');
-var top10 = rows.slice(0, 10).map(function (r) {
-return '<tr data-open="' + esc(r.slug) + '"><td class="num">' + r.rank + '</td><td>' + esc(r.name) + '</td><td class="num">' + usd(r.implied_value_usd) + '</td><td class="num">' + usd(r.peer_implied_usd) + '</td><td class="num">#' + r.boot_rank_lo + '–#' + r.boot_rank_hi + '</td><td>' + esc(r.decision) + '</td></tr>';
-}).join('');
-var cats = (R.categories || []).slice(0, 14).map(function (c) {
-return '<tr><td>' + esc(c.category) + '</td><td>' + esc(c.family) + '</td><td class="num">' + c.protocols + '</td><td class="num">' + c.rankable + '</td><td class="num">' + c.comparables + '</td><td class="num">' + pct(c.tide) + '</td><td class="num">' + (c.median_multiple ? mult(c.median_multiple) : 'n/a') + '</td></tr>';
-}).join('');
-el('view-analysis').innerHTML =
-'<h2>Analysis</h2><div class="grid2"><div>' +
-'<div class="card"><h3>TVL vs value (' + rows.length + ' rows)</h3>' + scatterSvg() + '</div>' +
-'<div class="card"><h3>Blind: predicted vs actual (n=' + (R.meta.comparables || 0) + ' traded)</h3>' + blindScatterSvg() + '</div>' +
-'</div><div>' +
-'<div class="card"><h3>Blind error distribution</h3>' + bars +
-SM + 'Within 2x for ' + pct((ed.within2x || 0) * 100, 0) + ' of blind actuals, within 5x for ' + pct((ed.within5x || 0) * 100, 0) +
-'. Honest coverage of the shipped family bands: 50% covers ' + pct((ed.famCover50 || 0) * 100, 1) + ', 80% covers ' + pct((ed.famCover80 || 0) * 100, 1) + ' (global band alone: ' + pct((ed.cover50 || 0) * 100, 1) + ' / ' + pct((ed.cover80 || 0) * 100, 1) + ').</p>' + covChartHtml() + '</div>' +
-'<div class="card"><h3>Calibration deciles</h3>' + calibSvg() + '<table class="mini"><tr><th>Decile</th><th class="num">n</th><th class="num">Median predicted</th><th class="num">Median actual</th><th class="num">Actual/pred</th></tr>' + calib + '</table>' +
-SM + 'Ratios near 1.00 = level right.</p></div>' +
-'<div class="card"><h3>Per-family blind accuracy</h3><table class="mini"><tr><th>Family</th><th class="num">n</th><th class="num">Typical miss</th><th class="num">Spearman</th></tr>' + famBlind + '</table></div>' +
-'</div></div>' +
-'<div class="card"><h3>Family size slopes</h3>' +
-'<table class="mini"><tr><th>Family</th><th class="num">Slope deviation</th><th class="num">Elasticity at $100M</th><th class="num">Level effect</th><th class="num">Comparables</th></tr>' + famElas + '</table>' +
-SM + 'Elasticity = d ln(value)/d ln(TVL), shrunk toward the global curve.</p></div>' +
-familySectionsHtml() +
-sensTableHtml() +
-'<div class="card"><h3>Top 10 evidence</h3><table class="mini"><tr><th class="num">#</th><th>Protocol</th><th class="num">Model value</th><th class="num">Peer-median value</th><th class="num">Bootstrap</th><th>Decision</th></tr>' + top10 + '</table></div>' +
-'<div class="card"><h3>Categories</h3><table class="mini"><tr><th>Category</th><th>Family</th><th class="num">Protocols</th><th class="num">Ranked</th><th class="num">Comparables</th><th class="num">Tide (7d)</th><th class="num">Median traded multiple</th></tr>' + cats + '</table></div>';
+  var dist = FIT.errorDist || {};
+  var prob = FIT.probability || {};
+  var elas = (FIT.elasticities || []).map(function (e) {
+    return '<tr><td>' + money(e.tvlUsd) + ' TVL</td><td class="num">' + num4(e.elasticity) + '</td><td>A 10% TVL rise reprices the token about ' + (e.elasticity * 10).toFixed(1) + '%</td></tr>';
+  }).join('');
+  el('view-analysis').innerHTML =
+    '<div class="card"><h3>Blind evidence — all out-of-sample</h3>' +
+    '<div class="stat-grid">' +
+    stat('Spearman (LOO)', num4(FIT.spearman || 0), 'rank agreement, blind') +
+    stat('Relevant subset', num4(FIT.relevantMedian || 0), (FIT.relevantComparables || 0) + ' non-product comparables') +
+    stat('Within 2x / 5x', Math.round((dist.within2x || 0) * 100) + '% / ' + Math.round((dist.within5x || 0) * 100) + '%', 'of blind actuals') +
+    stat('Error p25–p90', num4(dist.p25 || 0) + ' – ' + num4(dist.p90 || 0), 'median ' + num4(dist.p50 || 0)) +
+    stat('AUC', num4(prob.auc || 0), 'multiple above 1x, base rate ' + Math.round((prob.baseRate || 0) * 100) + '%') +
+    stat('Brier', num4(prob.brier || 0), 'null ' + num4(prob.nullBrier || 0)) +
+    '</div>' + backtestTable(false) + '</div>' +
+    '<div class="grid2">' +
+    '<div class="card"><h3>Calibration deciles (blind)</h3><div class="chart-wrap">' + calibrationChart() + '</div></div>' +
+    '<div class="card"><h3>Size vs multiple — traded cloud vs board</h3><div class="chart-wrap">' + scatterChart() + '</div></div>' +
+    '</div>' +
+    '<div class="grid2">' +
+    '<div class="card"><h3>What each term earns (drop-one, blind)</h3>' + termTable() + '</div>' +
+    '<div class="card"><h3>Size elasticity through the model</h3><table class="mini-table"><thead><tr><th>At</th><th class="num">Elasticity</th><th>Reading</th></tr></thead><tbody>' + elas + '</tbody></table>' +
+    '<p>Elasticities are finite differences through the fitted model, for the median traded comparable.</p>' +
+    '<h3 style="margin-top:14px">Band honesty</h3><p>Family bands cover <strong>' + Math.round((dist.cover50 || 0) * 100) + '%</strong> at the 50% label and <strong>' + Math.round((dist.cover80 || 0) * 100) + '%</strong> at 80%, each comparable held out of its own band. The global band alone covers ' + Math.round((dist.cover50Global || 0) * 100) + '% / ' + Math.round((dist.cover80Global || 0) * 100) + '%.</p></div>' +
+    '</div>' +
+    '<div class="card" style="margin-top:14px"><h3>Families — strengths and weak spots</h3>' + familyTable() + '</div>';
+}
+
+// ---
+// Method: formula, coefficients, selector, worked example, limits.
+// ---
+var TERM_LABELS = {
+  intercept: 'Market base (intercept)',
+  lt: 'Size: log TVL',
+  lt2: 'Size curve: quadratic z^2',
+  lt3: 'Size curve: cubic z^3',
+  tanhRel: 'Growth vs tide: tanh(rel/35)',
+  relLog: 'Growth shape: sign(rel)·ln(1+|rel|/10)',
+  logAge: 'Tokenless age: ln(1+age/365)',
+  ageMissing: 'Age unreported flag',
+  tvlPctCat: 'Category rank (TVL percentile)',
+  ltDevCat: 'Within-category size deviation'
+};
+function coefTable() {
+  var rows = (FIT.coefficients || []).map(function (c) {
+    return '<tr><td>' + esc(TERM_LABELS[c.key] || c.key) + '</td><td class="num">' + num4(c.coef) + '</td></tr>';
+  }).join('');
+  var fams = (FIT.familyEffects || []).map(function (f) {
+    return '<tr><td>Family: ' + esc(f.family) + ' (' + f.comparables + ' peers)</td><td class="num">' + num4(f.logEffect) + '</td></tr>';
+  }).join('');
+  return '<table class="mini-table"><thead><tr><th>Term</th><th class="num">Coefficient</th></tr></thead><tbody>' + rows + fams + '</tbody></table>' +
+    '<p>Coefficients in original units (standardised fit divided back by scale). Slopes and category offsets are per-family/category; the worked example shows them in action.</p>';
+}
+function cvTable() {
+  var sel = FIT.selector || {};
+  var rows = (FIT.cv || []).map(function (c) {
+    return '<tr' + (c.chosen ? ' class="hl"' : '') + '><td class="num">' + c.family + '</td><td class="num">' + c.curve + '</td><td class="num">' + c.catShrink + '</td><td class="num">' + c.growth + '</td><td class="num">' + c.pct + '</td><td class="num">' + (c.slope || '') + '</td><td class="num">' + num4(c.medianAbsErr) + '</td><td>' + (c.chosen ? 'chosen' : '') + '</td></tr>';
+  }).join('');
+  return '<p>' + esc(sel.name || '') + '. Grid of ' + (sel.gridSize || 0) + ' penalty sets, ' + (sel.repeats || 0) + ' repeats of stratified 5-fold CV; chosen median ' + num4(sel.chosenMedian || 0) + ' against a best of ' + num4(sel.bestMedian || 0) + '.</p>' +
+    '<table class="mini-table"><thead><tr><th class="num">Family pen.</th><th class="num">Curve pen.</th><th class="num">Category k</th><th class="num">Growth pen.</th><th class="num">Rank pen.</th><th class="num">Slope pen.</th><th class="num">CV median</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>';
+}
+function workedExample() {
+  var r = bySlug[R.workedSlug] || ROWS[0];
+  if (!r) return '<p>No worked example on this snapshot.</p>';
+  var running = 1;
+  var lines = r.waterfall.map(function (w) {
+    var mult = Math.exp(w.log);
+    running *= mult;
+    return '  ' + multText(mult) + '  ' + w.label + '  ->  ' + moneyFull(running);
+  }).join('\n');
+  var peerLines = (r.peer.peers || []).map(function (p) {
+    return '  ' + p.name + ': ' + money(p.mcapUsd) + ' / ' + money(p.tvlUsd) + ' = ' + num2(p.multiple) + 'x';
+  }).join('\n');
+  var scenLines = r.scenarios.map(function (s) {
+    return '  ' + s.label + ': ' + moneyFull(s.valueUsd) + ' (rank ' + s.rank + ') — ' + s.assumption;
+  }).join('\n');
+  var text =
+    'Worked example: #' + r.rank + ' ' + r.name + ' (' + r.category + ', ' + r.family + ')\n' +
+    'Inputs from the snapshot: TVL ' + moneyFull(r.tvl_usd) + ', 7-day change ' + (r.change_7d == null ? 'unreported' : pct1(r.change_7d)) +
+    ', tracked ' + (r.age_days == null ? 'age unreported' : r.age_days + ' days') + ', chains ' + (r.chains || []).join(', ') + '.\n\n' +
+    'Model arithmetic (each multiplier is exp of that term\'s log contribution):\n' + lines + '\n' +
+    '  = ' + moneyFull(r.implied_value_usd) + ' implied value (' + num2(r.multiple) + 'x TVL), 80% band ' + money(r.band80[0]) + '–' + money(r.band80[1]) + '.\n\n' +
+    'Peer-median cross-check (seven nearest traded peers):\n' + peerLines + '\n' +
+    '  Median multiple ' + num2(r.peer.multiple) + 'x  ->  peer value ' + moneyFull(r.peer.valueUsd) + '; model/peer deviation ' + num2(r.peer.deviation) + 'x.\n\n' +
+    'Scenarios repriced through the same model:\n' + scenLines + '\n\n' +
+    'Decision: ' + r.decision + ' — ' + r.decisionWhy + '\n' +
+    'Farm: ' + money(r.farm.capitalUsd) + ' capital + ' + money(r.farm.gasUsd) + ' gas on ' + r.farm.primaryChain + ', ' + r.farm.minutesPerWeek + ' min/week for ' + r.farm.weeks + ' weeks, week-4 gate ' + r.farm.gateDate + '.';
+  return '<div class="worked-steps">' + esc(text) + '</div>' +
+    '<p>Recomputed by the shipped program from the snapshot; see <a href="#detail/' + esc(r.slug) + '">' + esc(r.name) + '\'s detail view</a> for the same arithmetic as charts.</p>';
 }
 function renderMethod() {
-var fit = R.fit || {};
-var coef = fit.coef || {};
-var pen = fit.penalties || {};
-var prob = fit.probability || {};
-var sel = fit.selector || {};
-var hold = (fit.holdouts || []).map(function (h) {
-return '<tr><td>' + esc(h.label) + '</td><td class="num">' + h.n + '</td><td class="num"><b>' + num(h.medianAbsLogErr, 4) + '</b></td><td class="num">' + mult(h.typicalMultiple) + '</td><td class="num">' + num(h.spearman, 3) + '</td><td class="num">' + num(h.baselineMedian, 4) + '</td><td>' + (h.beatsBaseline ? '<span class="pos">beats baseline</span>' : '<span class="neg">does not beat</span>') + '</td></tr>';
-}).join('');
-var terms = (fit.term_evidence || []).map(function (t) {
-return '<tr><td>' + esc(t.label) + '</td><td class="num">' + (t.coef == null ? 'pooled' : num(t.coef, 3)) + '</td><td class="num">' + t.penalty + '</td><td class="num">' + num(t.looWithout, 4) + '</td><td class="num">+' + num(t.cost, 4) + '</td><td>' + esc(t.verdict) + '</td></tr>';
-}).join('');
-var lines = (fit.backtest || []).map(function (l) {
-return '<tr><td>' + esc(l.label) + '</td><td class="num">' + num(l.medianAbsLogErr, 4) + '</td><td class="num">' + num(l.meanAbsLogErr, 4) + '</td><td class="num">' + num(l.spearman, 3) + '</td></tr>';
-}).join('');
-var fams = (fit.family_effects || []).map(function (f) {
-return '<tr><td>' + esc(f.family) + '</td><td class="num">' + mult(Math.exp(f.effect)) + '</td><td class="num">' + (f.slope_dev >= 0 ? '+' : '') + num(f.slope_dev, 3) + '</td><td class="num">' + num(f.elasticity_100m, 3) + '</td><td class="num">' + f.n + '</td></tr>';
-}).join('');
-var cvTop = (fit.cv || []).slice().sort(function (a, b) { return a.medianAbsErr - b.medianAbsErr; }).slice(0, 8).map(function (c) {
-return '<tr><td class="num">' + c.category + '</td><td class="num">' + c.pct + '</td><td class="num">' + c.growth + '</td><td class="num">' + c.slope + '</td><td class="num">' + num(c.meanAbsErr, 4) + '</td><td class="num">' + num(c.medianAbsErr, 4) + '</td><td>' + (c.chosen ? '<span class="pos">chosen</span>' : c.withinOneSe ? 'eligible' : '') + '</td></tr>';
-}).join('');
-var chosen = (fit.cv || []).filter(function (c) { return c.chosen; })[0] || {};
-el('view-method').innerHTML =
-'<h2>Method</h2>' +
-'<div class="card"><h3>The model</h3>' +
-'<pre>ln(implied) = A + b1*ln(TVL) + b2*z^2 + b3*z^3        z = (ln TVL - 18.5) / 2\n' +
-'            + s_family * z        (family size-slope deviation)\n' +
-'            + family effect + category deviation   (partial pooling)\n' +
-'            + g*tanh((7d growth - category tide) / 35)\n' +
-'            + h*sign(rel)*ln(1 + |rel|/10) + k*tanh(rel/35)*(tide/10)\n' +
-'            + t*(category tide / 10)\n' +
-'            + a*ln(1 + tokenless age / 365) + m*(age unreported)\n' +
-'            + p*(TVL percentile in category) + d*(ln TVL - category median ln TVL)\n' +
-'ln(implied) = ln(raw) + a + b*(ln(raw) - centre)   (median recalibration)</pre>' +
-'<p>Median (L1) ridge fit (IRLS to a 1e-6 stop) on the ' + (R.meta.comparables || 0) +
-' traded protocols (never board rows); wrapped/staked/bridged products set aside (' + (R.meta.set_aside || 0) + '). No name is special-cased.</p>' +
-'<p>Coefficients: intercept ' + num(fit.intercept, 3) + ' · ln TVL ' + num(coef.lt, 3) + ' · quadratic ' + num(coef.lt2, 3) + ' · cubic ' + num(coef.lt3, 3) +
-' · growth vs tide ' + num(coef.tanhRel, 3) + ' · growth shape ' + num(coef.relLog, 3) + ' · growth×tide ' + num(coef.relTide, 3) + ' · tide ' + num(coef.tideTerm, 3) + ' · log age ' + num(coef.logAge, 3) + ' · age unreported ' + num(coef.ageMissing, 3) + ' · category rank ' + num(coef.tvlPctCat, 3) + ' · size deviation ' + num(coef.ltDevCat, 3) + '. Recalibration a ' + num((fit.recal || {}).a, 3) + ' · b ' + num((fit.recal || {}).b, 3) + ' about ' + num((fit.recal || {}).center, 2) + ' (board: LOO pairs; holdouts refit on cross-fitted pairs per fold).</p>' +
-'<p>Elasticity: ' + num((fit.elasticity || {}).at_10m, 3) + ' at $10M · ' + num((fit.elasticity || {}).at_100m, 3) + ' at $100M · ' + num((fit.elasticity || {}).at_1b, 3) + ' at $1B.</p></div>' +
-'<div class="card"><h3>Penalty selection — repeated stratified CV, median-first with a mean guardrail</h3>' +
-'<p>Four penalty dimensions are chosen inside the program. Each of the ' + (sel.gridSize || 0) +
-' candidates is scored on ' + (sel.repeats || 0) + ' seeded repeats of stratified 5-fold CV (family × size strata). ' +
-'Candidates within 0.5% of the best CV mean (' + num(sel.bestMean, 4) + ') compete on CV median; those within 0.5% of the best median (' + (sel.tiedCandidates || 0) + ' tied) yield to the most-regularised. ' +
-'Chosen: category λ=' + pen.category + ' · category-rank λ=' + pen.pct + ' · growth λ=' + pen.growth + ' · slope λ=' + pen.slope +
-' (CV mean ' + num(chosen.meanAbsErr, 4) + ', CV median ' + num(chosen.medianAbsErr, 4) + '); family λ=' + pen.family + ', size λ=' + pen.lt + '/' + pen.lt2 + '/' + pen.lt3 + ', growth-shape λ=' + pen.shape + ', age λ=' + pen.age + ', size-deviation λ=' + pen.ltDev + ' fixed. The grid and rule are v17\'s; v18 widens the growth tanh to 35 (priced against 25 below) and recalibrates. ' +
-'The nested holdout re-runs selector and recalibration inside every fold; the backtest prices v18 against v17 whole and v16 whole.</p>' +
-'<table class="mini"><tr><th class="num">Category λ</th><th class="num">Rank λ</th><th class="num">Growth λ</th><th class="num">Slope λ</th><th class="num">CV mean</th><th class="num">CV median</th><th></th></tr>' + cvTop + '</table>' +
-SM + 'Eight lowest-median of ' + (sel.gridSize || 0) + '.</p></div>' +
-'<div class="card"><h3>Triple holdout vs baseline</h3>' +
-'<table class="mini"><tr><th>Holdout</th><th class="num">n</th><th class="num">Median |log err|</th><th class="num">Typical miss</th><th class="num">Spearman</th><th class="num">Baseline</th><th>Verdict</th></tr>' + hold + '</table>' +
-SM + 'Relevant subset (' + (R.meta.relevant_comparables || 0) + '): LOO ' + num(fit.relevant_median, 4) + ' · nested ' + num(fit.nested_relevant_median, 4) + '. ' +
-'“' + esc(prob.event || '') + '”: AUC ' + num(prob.auc, 4) + ' · Brier ' + num(prob.brier, 4) + ' vs null ' + num(prob.nullBrier, 4) + '.</p></div>' +
-'<div class="grid2"><div class="card"><h3>Every term priced</h3>' +
-'<table class="mini"><tr><th>Term</th><th class="num">Coef.</th><th class="num">λ</th><th class="num">LOO without</th><th class="num">Cost</th><th>Verdict</th></tr>' + terms + '</table></div>' +
-'<div class="card"><h3>Backtest lines</h3>' +
-'<table class="mini"><tr><th>Model</th><th class="num">Median</th><th class="num">Mean</th><th class="num">Spearman</th></tr>' + lines + '</table></div></div>' +
-'<div class="grid2"><div class="card"><h3>Family effects and size slopes</h3>' +
-'<table class="mini"><tr><th>Family</th><th class="num">Level effect</th><th class="num">Slope dev.</th><th class="num">Elasticity $100M</th><th class="num">Comparables</th></tr>' + fams + '</table></div>' +
-'<div class="card"><h3>Reproduce &amp; limits</h3>' +
-'<p>Run <code>node main.ts --input snapshot.json</code> to refit and rewrite board + data. Two runs: identical bytes.</p>' +
-'<p class="muted">Limits: the typical blind miss is about ' + mult(Math.exp(fitLine('v18-full').medianAbsLogErr || 0)) +
-', so neighbouring ranks overlap — ranges matter more than point ranks. Nothing here predicts whether or when a token is issued.</p></div></div>';
+  var recal = FIT.recal || {};
+  el('view-method').innerHTML =
+    '<div class="card"><h3>The value model</h3>' +
+    '<div class="formula">ln(raw)     = A + b1·ln(TVL) + b2·z² + b3·z³        z = (ln TVL − 18.5) / 2\n' +
+    '            + s_family·z                              (family size slope)\n' +
+    '            + family effect + category offset         (partial pooling)\n' +
+    '            + g·tanh((7d growth − category tide)/35)\n' +
+    '            + h·sign(rel)·ln(1 + |rel|/10)            rel = growth − tide\n' +
+    '            + a·ln(1 + tokenless age/365) + m·(age unreported)\n' +
+    '            + p·(TVL percentile in category) + d·(ln TVL − category median ln TVL)\n' +
+    'ln(implied) = ln(raw) + a_r + b_r·(ln(raw) − centre)   (median recalibration)</div>' +
+    '<p>The tide is the benchmark growth is measured against, not a priced level: blind drop-one tests priced a tide-level term negative, so it stays only inside rel. The fit is a median (L1) ridge regression by IRLS on the ' + (META.comparables || 0) + ' traded comparables. Category pooling is a shrunk median residual offset, n/(n+k), over three offset/refit cycles. The recalibration (a ' + num4(recal.a || 0) + ', b ' + num4(recal.b || 0) + ' about ' + num4(recal.centre || 0) + ') is fitted only on cross-fitted blind predictions and is strictly increasing. Traded protocols teach the model and are never ranked; wrapped, staked, versioned and exchange-named products are set aside with reasons counted on the board.</p>' +
+    '<div class="grid2"><div>' + coefTable() + '</div><div>' + cvTable() + '</div></div></div>' +
+    '<div class="card" style="margin-top:14px"><h3>Worked example — top row, step by step</h3>' + workedExample() + '</div>' +
+    '<div class="grid2">' +
+    '<div class="card"><h3>Peer-median cross-check</h3><p>Each row is also priced by its seven nearest traded peers (size, growth surprise, age; same family preferred, tokens trading below 0.005x TVL excluded as effectively untraded) at their median multiple. The model never sees the peer price. Agreement within 0.6–1.7x is evidence both read the same record; disagreement beyond 2.5x fires a risk flag and, for highly ranked rows, <strong>Verify first</strong>. The peer-median alone is backtested as a baseline, so the cross-check carries its own blind price.</p>' +
+    '<h3 style="margin-top:14px">Readiness is not a launch odds</h3><p>Readiness blends tokenless age (25%), scale (25%), momentum vs tide (20%), the share of the category already recording a token (20%) and chain breadth (10%). It answers “how ripe”, never “will it launch”. Momentum raises readiness while the value model prices surges mean-reverting: different questions, kept separate so neither contaminates the other.</p></div>' +
+    '<div class="card"><h3>Risk: what the snapshot can and cannot see</h3><p>The snapshot carries TVL, 7-day change, age, category and chains — nothing else. Flags cover what those fields show: thin TVL near the $5M floor, anomalous surges or bleeds vs tide (the snapshot cannot separate organic growth from incentive or wash flows, so the flag demands verification rather than asserting wash), stale records, single-chain concentration, peer disagreement and weak-evidence families.</p>' +
+    '<div class="callout"><strong>Not in the snapshot, never invented:</strong> holder distribution, contract upgradeability, liquidity locks, wash volume. Those become dated manual verification steps on every row, plus the impersonation check: a protocol recording no token has no token to buy, so anything trading under its name is a honeypot risk until official channels confirm it.</div>' +
+    '<p>Edge cases handled explicitly: missing 7-day change prices at the tide with a stale flag; missing listing date prices age at one year with an unreported flag; floor-level TVL carries the thin-base flag and widest relative bands; categories with few traded peers fall back toward the global band and a C grade.</p></div>' +
+    '</div>' +
+    '<div class="card" style="margin-top:14px"><h3>Limits and reproduction</h3>' +
+    '<p>Limits: one frozen DefiLlama fetch (' + esc(META.source || '') + '); TVL is the only size signal, so revenue and users enter only through pooling. Blind misses are wide — read the 80% band, not the point value — and neighbouring ranks overlap, hence the bootstrap rank range. Nothing here predicts whether or when a token is issued.</p>' +
+    '<p>Reproduce: <span style="font-family:var(--mono)">MAKEFUN_OUTPUT_DIR=out node main.ts --input &lt;snapshot.json&gt;</span> refits the model, re-runs every holdout and rewrites board.json, data.js and dossier.json byte-identically. Farm plans are information, not financial advice; every plan carries its own stop conditions.</p></div>';
 }
-function showView(name) {
-['board', 'detail', 'analysis', 'method'].forEach(function (v) {
-el('view-' + v).classList.toggle('hidden', v !== name);
-});
-el('evidence-cover').classList.toggle('hidden', name === 'detail');
-el('first-screen').classList.toggle('hidden', name === 'detail');
-document.querySelectorAll('.tab').forEach(function (t) {
-t.classList.toggle('active', t.getAttribute('data-view') === name || (name === 'detail' && t.getAttribute('data-view') === 'board'));
-});
-if (name === 'analysis') renderAnalysis();
-if (name === 'method') renderMethod();
+
+// ---
+// Routing and init
+// ---
+function showView(view) {
+  state.view = view;
+  ['board', 'detail', 'checklist', 'analysis', 'method'].forEach(function (v) {
+    el('view-' + v).classList.toggle('hidden', v !== view);
+  });
+  var onBoard = view === 'board';
+  el('evidence-cover').classList.toggle('hidden', !onBoard);
+  document.querySelectorAll('.tab').forEach(function (t) {
+    var tv = t.getAttribute('data-view');
+    t.classList.toggle('active', tv === view || (onBoard && tv === 'board') || ((view === 'detail' || view === 'checklist') && tv === 'board'));
+  });
+  window.scrollTo(0, 0);
 }
-function applyHash() {
-var hash = window.location.hash || '';
-var params = {};
-hash.replace(/^#/, '').split('&').forEach(function (kv) {
-var parts = kv.split('=');
-if (parts[0]) params[parts[0]] = decodeURIComponent(parts.slice(1).join('=') || '');
-});
-if (params.seg) { state.seg = params.seg; renderSegments(); renderBoard(); }
-if (params.detail && bySlug[params.detail]) { renderDetail(params.detail); return; }
-if (params.view === 'analysis' || params.view === 'method') { showView(params.view); if (params.focus === 'view') { el('evidence-cover').classList.add('hidden'); el('first-screen').classList.add('hidden'); } return; }
-showView('board');
-if (params.focus === 'board') {
-el('evidence-cover').classList.add('hidden');
-el('first-screen').classList.add('hidden');
+function route() {
+  var hash = location.hash || '#board';
+  if (hash.indexOf('#detail/') === 0) {
+    state.detailSlug = decodeURIComponent(hash.slice('#detail/'.length));
+    renderDetail(state.detailSlug);
+    showView('detail');
+  } else if (hash.indexOf('#checklist/') === 0) {
+    state.checklistSlug = decodeURIComponent(hash.slice('#checklist/'.length));
+    renderChecklist(state.checklistSlug);
+    showView('checklist');
+  } else if (hash === '#analysis') {
+    renderAnalysis();
+    showView('analysis');
+  } else if (hash === '#method') {
+    renderMethod();
+    showView('method');
+  } else if (hash === '#filtered') {
+    state.segment = 'farm';
+    state.sort = 'readiness';
+    el('f-sort').value = 'readiness';
+    renderSegments();
+    renderBoard();
+    showView('board');
+    el('evidence-cover').classList.add('hidden');
+  } else {
+    renderBoard();
+    showView('board');
+  }
 }
+function init() {
+  el('footer').textContent = 'Launch Radar v21 · snapshot ' + (META.source || '') + ' · implied values are this entry\'s own claims, not predictions of issuance · farm plans are information, not financial advice.';
+  renderEvidenceCover();
+  fillFilterOptions();
+  el('f-search').addEventListener('input', function () { state.search = el('f-search').value; state.showAll = false; renderBoard(); });
+  el('f-family').addEventListener('change', function () { state.family = el('f-family').value; state.showAll = false; renderBoard(); });
+  el('f-category').addEventListener('change', function () { state.category = el('f-category').value; state.showAll = false; renderBoard(); });
+  el('f-chain').addEventListener('change', function () { state.chain = el('f-chain').value; state.showAll = false; renderBoard(); });
+  el('f-decision').addEventListener('change', function () { state.decision = el('f-decision').value; state.showAll = false; renderBoard(); });
+  el('f-sort').addEventListener('change', function () { state.sort = el('f-sort').value; renderBoard(); });
+  el('show-all').addEventListener('click', function () { state.showAll = true; renderBoard(); });
+  document.querySelectorAll('.board th.sortable').forEach(function (th) {
+    th.addEventListener('click', function () {
+      state.sort = th.getAttribute('data-sort');
+      el('f-sort').value = state.sort;
+      renderBoard();
+    });
+  });
+  document.querySelectorAll('.tab').forEach(function (t) {
+    t.addEventListener('click', function () { location.hash = '#' + t.getAttribute('data-view'); });
+  });
+  window.addEventListener('hashchange', route);
+  route();
 }
-function openDetail(slug) {
-window.location.hash = 'detail=' + encodeURIComponent(slug);
-renderDetail(slug);
-}
-document.addEventListener('click', function (ev) {
-var compare = ev.target.closest ? ev.target.closest('[data-compare]') : null;
-if (compare) {
-ev.stopPropagation();
-var slug = compare.getAttribute('data-compare');
-var at = state.compare.indexOf(slug);
-if (at >= 0) state.compare.splice(at, 1);
-else if (state.compare.length < 3) state.compare.push(slug);
-renderBoard();
-return;
-}
-var seg = ev.target.closest ? ev.target.closest('[data-seg]') : null;
-if (seg) { state.seg = seg.getAttribute('data-seg'); renderSegments(); renderBoard(); return; }
-var tab = ev.target.closest ? ev.target.closest('[data-view]') : null;
-if (tab) { showView(tab.getAttribute('data-view')); return; }
-if (ev.target.closest && ev.target.closest('[data-back]')) { window.location.hash = ''; showView('board'); return; }
-var open = ev.target.closest ? ev.target.closest('[data-open]') : null;
-if (open) openDetail(open.getAttribute('data-open'));
-});
-document.addEventListener('keydown', function (ev) {
-if (ev.key !== 'Enter' && ev.key !== ' ') return;
-var open = ev.target.closest ? ev.target.closest('[data-open]') : null;
-if (open && ev.target === open) { ev.preventDefault(); openDetail(open.getAttribute('data-open')); }
-});
-['f-search', 'f-family', 'f-category', 'f-chain', 'f-sort'].forEach(function (id) {
-el(id).addEventListener('input', function () {
-state.search = el('f-search').value;
-state.family = el('f-family').value;
-state.category = el('f-category').value;
-state.chain = el('f-chain').value;
-state.sort = el('f-sort').value;
-renderBoard();
-});
-});
-window.addEventListener('hashchange', applyHash);
-var compareHost = document.createElement('div');
-compareHost.id = 'compare-host';
-el('view-board').appendChild(compareHost);
-renderCover();
-renderFirstScreen();
-fillFilters();
-renderSegments();
-renderBoard();
-el('footer').innerHTML = 'Launch Radar v18 · snapshot ' + esc(R.meta.as_of || '') + ' · ' + esc(R.meta.source || '') +
-'<br>Fitted on traded comparables only; board rows record no token. Implied value assumes the record stays as it is — not a launch prediction.';
-applyHash();
+init();
 })();

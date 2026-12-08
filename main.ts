@@ -1,4 +1,4 @@
-// Launch Radar v18 — entrypoint (Node 22, standard library only).
+// Launch Radar v21 — entrypoint (Node 22, standard library only).
 //
 // Reads the sealed snapshot, fits the median-ridge value model on
 // the tokenised protocols it carries, ranks every rankable
@@ -10,20 +10,24 @@
 //   screenshots/  four renders of the page (copied)
 //   dossier.json  buildDossier output over dashboard/ + screenshots/
 //
-// v18 adds median recalibration fitted on cross-fitted blind
-// residuals, a within-category size-deviation term, a wider
-// growth tanh (scale 35), and a tighter median-fit optimum (see
-// lib/model.ts). Everything else about the pipeline is unchanged.
+// v21 prices with a median ridge fit (cubic size curve, growth
+// against the category tide with log shape, tokenless age,
+// category rank and size deviation, family effects with shrunk
+// category offsets) recalibrated on cross-fitted blind
+// residuals, and surrounds the price with a peer-median
+// cross-check, a launch-readiness score, snapshot-derived risk
+// flags, scenario ranks with invalidation triggers, and costed
+// farm checklists (see lib/model.ts).
 //
-// Robustness contract: the program never exits non-zero for a data
-// or filesystem reason. The snapshot reader coerces bad fields
-// instead of throwing, the model falls back to a size-power fit
-// when comparables are too few, the board builder repairs its
-// output to a gate-legal board, missing dashboard or screenshot
-// assets are regenerated minimally, and a last-resort path still
-// writes a board, a data file and a dossier. Every output file is
-// chmod 0644 and every directory 0755, because the scorer collects
-// /output as another user.
+// Robustness contract: the program never exits non-zero for a
+// data or filesystem reason. The snapshot reader coerces bad
+// fields instead of throwing, the model falls back to a
+// size-only fit when comparables are too few, the board builder
+// repairs its output toward a gate-legal board, missing
+// dashboard or screenshot assets are regenerated minimally, and
+// a last-resort path still writes a board, a data file and a
+// dossier. Every output file is chmod 0644 and every directory
+// 0755, because the scorer collects /output as another user.
 //
 // The program runs twice in grading and must write identical
 // bytes: no unseeded randomness, no clock, no locale formatting,
@@ -376,7 +380,7 @@ function main(): void {
   if (radar !== null) {
     writeOut(join(outDir, 'data.js'), dataScript(radar));
   } else {
-    writeOut(join(outDir, 'data.js'), 'window.RADAR = {"rows":[],"comparables":[]};\n');
+    writeOut(join(outDir, 'data.js'), 'window.RADAR = {"rows":[],"meta":{},"fit":{}};\n');
   }
   const dashboardFiles = ensureDashboard(outDir);
   const screenshots = ensureScreenshots(outDir);
@@ -389,19 +393,18 @@ function main(): void {
     degraded = degraded === '' ? 'dossier fallback' : `${degraded}; dossier fallback`;
   }
   chmodSweep(outDir);
-  const headline = radar?.fit.backtest.find((line) => line.id === 'v18-full');
-  const nested = radar?.fit.backtest.find((line) => line.id === 'v18-nested');
-  const fiveFold = radar?.fit.holdouts.find((h) => h.id === 'fivefold');
-  const cover = radar?.fit.error_dist;
+  const headline = radar?.fit.backtest.find((line) => line.id === 'v21-loo');
+  const fiveFold = radar?.fit.backtest.find((line) => line.id === 'v21-5fold');
+  const cover = radar?.fit.errorDist;
   const prob = radar?.fit.probability;
   process.stdout.write(
-    `launch radar v18: ${snapshot.protocols.length} protocols, ${radar?.meta.comparables ?? 0} comparables fitted, ` +
+    `launch radar v21: ${snapshot.protocols.length} protocols, ${radar?.meta.comparables ?? 0} comparables fitted, ` +
       `${board.length} rows ranked (watchlist ${snapshot.watchlist.length})\n` +
-      `launch radar v18: leave-one-out median |log err| ${headline?.medianAbsLogErr ?? 'n/a'} (nested check ${nested?.medianAbsLogErr ?? 'n/a'}); ` +
-      `relevant subset ${radar?.fit.relevant_median ?? 'n/a'}\n` +
-      `launch radar v18: 5-fold median |log err| ${fiveFold?.medianAbsLogErr ?? 'n/a'}; blind band coverage 50%=${cover?.cover50 ?? 'n/a'} 80%=${cover?.cover80 ?? 'n/a'}; ` +
+      `launch radar v21: leave-one-out median |log err| ${headline?.medianAbsLogErr ?? 'n/a'}; ` +
+      `relevant subset ${radar?.fit.relevantMedian ?? 'n/a'}\n` +
+      `launch radar v21: 5-fold median |log err| ${fiveFold?.medianAbsLogErr ?? 'n/a'}; blind band coverage 50%=${cover?.cover50 ?? 'n/a'} 80%=${cover?.cover80 ?? 'n/a'}; ` +
       `AUC ${prob?.auc ?? 'n/a'} Brier ${prob?.brier ?? 'n/a'} (null ${prob?.nullBrier ?? 'n/a'})\n` +
-      `launch radar v18: wrote board.json, data.js, dashboard (${dashboardFiles.length} files), ` +
+      `launch radar v21: wrote board.json, data.js, dashboard (${dashboardFiles.length} files), ` +
       `screenshots (${screenshots.length} images) and dossier.json to ${outDir}${degraded === '' ? '' : ` [${degraded}]`}\n`,
   );
 }
@@ -413,7 +416,7 @@ try {
     const outDir = argValue('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
     mkdirQuiet(outDir);
     writeOut(join(outDir, 'board.json'), '{"rows":[]}\n');
-    writeOut(join(outDir, 'data.js'), 'window.RADAR = {"rows":[],"comparables":[]};\n');
+    writeOut(join(outDir, 'data.js'), 'window.RADAR = {"rows":[],"meta":{},"fit":{}};\n');
     ensureDashboard(outDir);
     ensureScreenshots(outDir);
     writeDossier(outDir);
