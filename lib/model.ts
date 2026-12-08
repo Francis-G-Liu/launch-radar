@@ -1,4 +1,4 @@
-// Launch Radar v23 — pricing model, blind validation and board
+// Launch Radar v24 — pricing model, blind validation and board
 // builder for make.fun token-radar-01 (Node 22, standard library
 // only; no packages, no network, no clock).
 //
@@ -11,10 +11,12 @@
 // priced differently from young ones'), and the log-TVL
 // deviation from the family median. Family size slopes plus
 // joint family/category partial pooling let small categories
-// borrow strength without being flattened. A two-parameter
-// median recalibration, fitted only on cross-fitted blind
-// residuals, undoes the shrinkage compression a median ridge fit
-// leaves behind. Penalties are fixed constants chosen by strict
+// borrow strength without being flattened. A median
+// recalibration — intercept, slope about the median prediction,
+// and one ridge-shrunk offset per family — fitted only on
+// cross-fitted blind residuals, undoes the shrinkage compression
+// a median ridge fit leaves behind and prices each family's
+// residual level. Penalties are fixed constants chosen by strict
 // leave-one-out screening (see PENALTIES below); the backtest
 // re-derives every headline number from the snapshot it is given,
 // so the dashboard never prints a figure the run did not measure.
@@ -52,7 +54,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'launch-radar-23';
+export const MODEL_VERSION = 'launch-radar-24';
 
 // ------------------------------------------------------------------
 // Snapshot ingestion. The sealed snapshot is well formed, but the
@@ -520,7 +522,7 @@ export const PENALTIES: Penalties = {
   lt3: 200,
   growth: 30,
   shape: 100,
-  age: 1500,
+  age: 2500,
   pct: 100,
   family: 10,
   category: 7680,
@@ -534,6 +536,9 @@ export const L2_BLEND_WEIGHT = 0;
 
 /** Ridge shrinkage on the recalibration slope. */
 export const RECAL_RIDGE = 2;
+
+/** Ridge shrinkage on each recalibration family offset. */
+export const RECAL_FAMILY_LAM = 220;
 
 function penaltyFor(key: ContKey, pen: Penalties): number {
   switch (key) {
@@ -924,57 +929,77 @@ function blendedFit(prep: Prepared, ys: number[], trainIdx: number[], pen: Penal
 // ------------------------------------------------------------------
 // Median recalibration. A shrunk median fit compresses
 // predictions toward the centre, so blind residuals still slope
-// with the predicted log value. The correction is a two-parameter
-// median regression of residuals on predictions (intercept plus
-// slope about the median prediction, slope ridge-shrunk and
-// clamped so the map stays strictly increasing). It is only ever
-// fitted on blind pairs: cross-fitted predictions inside a
-// training set (5-fold cross-fitting by position).
+// with the predicted log value and sit at family-specific levels.
+// The correction is a median regression of residuals on
+// predictions: intercept, slope about the median prediction
+// (ridge-shrunk and clamped so the map stays strictly
+// increasing within a family), and one ridge-shrunk offset per
+// family. It is only ever fitted on blind pairs: cross-fitted
+// predictions inside a training set (5-fold cross-fitting by
+// position).
 // ------------------------------------------------------------------
 
 export interface Recalibration {
   a: number;
   b: number;
   center: number;
+  /** Per-family residual offset, shrunk toward zero. */
+  familyOffset: Record<string, number>;
 }
 
-export function applyRecalibration(recal: Recalibration | null, raw: number): number {
+export function applyRecalibration(recal: Recalibration | null, raw: number, family?: string): number {
   if (recal === null) return raw;
-  return raw + recal.a + recal.b * (raw - recal.center);
+  const offset = family !== undefined ? (recal.familyOffset[family] ?? 0) : 0;
+  return raw + recal.a + recal.b * (raw - recal.center) + offset;
 }
 
-export function fitRecalibration(preds: number[], actuals: number[]): Recalibration | null {
-  const pairs: [number, number][] = [];
+export function fitRecalibration(preds: number[], actuals: number[], families?: string[]): Recalibration | null {
+  const pairs: [number, number, string][] = [];
   for (let i = 0; i < preds.length; i++) {
     const p = preds[i]!;
     const a = actuals[i]!;
-    if (Number.isFinite(p) && Number.isFinite(a)) pairs.push([p, a]);
+    if (Number.isFinite(p) && Number.isFinite(a)) pairs.push([p, a, families?.[i] ?? '']);
   }
   if (pairs.length < 20) return null;
   const center = median(pairs.map(([p]) => p));
+  const famList = families !== undefined ? [...new Set(pairs.map(([, , f]) => f))].sort() : [];
+  const famIndex = new Map(famList.map((f, i) => [f, i]));
+  const dim = 2 + famList.length;
   const solve = (weights: Float64Array | null): Float64Array => {
-    const A = new Float64Array(4);
-    const b = new Float64Array(2);
-    pairs.forEach(([p, a], k) => {
+    const A = new Float64Array(dim * dim);
+    const b = new Float64Array(dim);
+    pairs.forEach(([p, a, f], k) => {
       const w = weights === null ? 1 : weights[k]!;
       const u = p - center;
       const r = a - p;
+      const fi = famIndex.get(f) ?? -1;
       b[0]! += w * r;
       b[1]! += w * u * r;
       A[0]! += w;
       A[1]! += w * u;
-      A[2]! += w * u;
-      A[3]! += w * u * u;
+      A[dim]! += w * u;
+      A[dim + 1]! += w * u * u;
+      if (fi >= 0) {
+        const c = 2 + fi;
+        b[c]! += w * r;
+        A[c]! += w;
+        A[c * dim]! += w;
+        A[c * dim + 1]! += w * u;
+        A[dim + c]! += w * u;
+        A[c * dim + c]! += w;
+      }
     });
     A[0]! += 1e-6;
-    A[3]! += RECAL_RIDGE;
-    return solveSpd(A, b, 2);
+    A[dim + 1]! += RECAL_RIDGE;
+    for (let f = 0; f < famList.length; f++) A[(2 + f) * dim + 2 + f]! += RECAL_FAMILY_LAM;
+    return solveSpd(A, b, dim);
   };
   let beta = solve(null);
   const weights = new Float64Array(pairs.length);
   for (let round = 0; round < 40; round++) {
-    pairs.forEach(([p, a], k) => {
-      const fitted = beta[0]! + beta[1]! * (p - center);
+    pairs.forEach(([p, a, f], k) => {
+      const fi = famIndex.get(f) ?? -1;
+      const fitted = beta[0]! + beta[1]! * (p - center) + (fi >= 0 ? beta[2 + fi]! : 0);
       weights[k] = 1 / Math.max(Math.abs(a - p - fitted), 0.3 * 0.85 ** round + 0.001);
     });
     beta = solve(weights);
@@ -982,7 +1007,11 @@ export function fitRecalibration(preds: number[], actuals: number[]): Recalibrat
   const a = finiteOr(beta[0]!, NaN);
   const b = finiteOr(beta[1]!, NaN);
   if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
-  return { a: round6(a), b: round6(clamp(b, -0.8, 2)), center: round6(center) };
+  const familyOffset: Record<string, number> = {};
+  famList.forEach((f, i) => {
+    familyOffset[f] = round6(finiteOr(beta[2 + i]!, 0));
+  });
+  return { a: round6(a), b: round6(clamp(b, -0.8, 2)), center: round6(center), familyOffset };
 }
 
 /** Deterministic fold id for cross-fitting: partition 0 is j mod 5. */
@@ -1004,6 +1033,7 @@ const CF_PARTITIONS = 1;
 function recalForTrain(prep: Prepared, ys: number[], trainIdx: number[], pen: Penalties, outerBeta: number[]): Recalibration | null {
   const preds: number[] = [];
   const actuals: number[] = [];
+  const families: string[] = [];
   for (let partition = 0; partition < CF_PARTITIONS; partition++) {
     for (let fold = 0; fold < CF_FOLDS; fold++) {
       const inner = trainIdx.filter((j) => foldId(j, partition, CF_FOLDS) !== fold);
@@ -1020,11 +1050,13 @@ function recalForTrain(prep: Prepared, ys: number[], trainIdx: number[], pen: Pe
         if (foldId(j, partition, CF_FOLDS) === fold) {
           preds.push(finiteOr(predictRow(blended, prep, j), ys[j]!));
           actuals.push(ys[j]!);
+          const fi = prep.famOf[j]!;
+          families.push(fi >= 0 ? prep.spec.families[fi]! : 'Unpooled');
         }
       }
     }
   }
-  return fitRecalibration(preds, actuals);
+  return fitRecalibration(preds, actuals, families);
 }
 
 // ------------------------------------------------------------------
@@ -1143,7 +1175,7 @@ export function logImpliedRaw(model: FittedModel, f: Features, family: string, c
 
 /** Log implied value under the fitted model (recalibration applied). */
 export function logImplied(model: FittedModel, f: Features, family: string, category: string): number {
-  return clamp(finiteOr(applyRecalibration(model.recal, logImpliedRaw(model, f, family, category)), 0), 0, 32.2);
+  return clamp(finiteOr(applyRecalibration(model.recal, logImpliedRaw(model, f, family, category), family), 0), 0, 32.2);
 }
 
 /** Local TVL elasticity: d ln(value) / d ln(TVL) at a log-TVL and family. */
@@ -1331,7 +1363,7 @@ function looHeadline(rows: TrainRow[], pen: Penalties): { raw: number[]; recal: 
     const rawPred = finiteOr(predictRow(beta, prep, i), ys[i]!);
     raw.push(rawPred);
     const corr = recalForTrain(prep, ys, trainIdx, pen, beta);
-    recal.push(finiteOr(applyRecalibration(corr, rawPred), rawPred));
+    recal.push(finiteOr(applyRecalibration(corr, rawPred, rows[i]!.family), rawPred));
   }
   return { raw, recal };
 }
@@ -1346,7 +1378,7 @@ function fiveFoldPredictions(rows: TrainRow[], pen: Penalties): number[] {
     const beta = blendedFit(prep, ys, trainIdx, pen);
     const corr = recalForTrain(prep, ys, trainIdx, pen, beta);
     for (let i = 0; i < rows.length; i++) {
-      if (i % 5 === fold) out[i] = finiteOr(applyRecalibration(corr, predictRow(beta, prep, i)), ys[i]!);
+      if (i % 5 === fold) out[i] = finiteOr(applyRecalibration(corr, predictRow(beta, prep, i), rows[i]!.family), ys[i]!);
     }
   }
   return out;
@@ -1542,7 +1574,7 @@ function leaveOneFamilyOut(rows: TrainRow[], pen: Penalties): number[] {
     }
     const beta = blendedFit(prep, ys, trainIdx, pen);
     const corr = recalForTrain(prep, ys, trainIdx, pen, beta);
-    for (const i of heldIdx) out[i] = finiteOr(applyRecalibration(corr, predictRow(beta, prep, i)), ys[i]!);
+    for (const i of heldIdx) out[i] = finiteOr(applyRecalibration(corr, predictRow(beta, prep, i), rows[i]!.family), ys[i]!);
   }
   return out;
 }
@@ -1559,7 +1591,7 @@ export function runBacktest(comparables: SnapshotProtocol[], snapshot: Snapshot,
   const loo = rows.length >= 20 ? looHeadline(rows, pen) : { raw: looVariant(rows, full, pen), recal: looVariant(rows, full, pen) };
   const looRawPred = loo.raw;
   const looPred = loo.recal;
-  const boardRecal = rows.length >= 20 ? fitRecalibration(looRawPred, ys) : null;
+  const boardRecal = rows.length >= 20 ? fitRecalibration(looRawPred, ys, rows.map((r) => r.family)) : null;
   const fivePred = fiveFoldPredictions(rows, pen);
   const lofoPred = rows.length >= 30 ? leaveOneFamilyOut(rows, pen) : fivePred;
   const globalPred = globalRatioLoo(usable);
@@ -2377,9 +2409,8 @@ function verificationOf(p: SnapshotProtocol, tvlKillUsd: number, peer: PeerCheck
 
 // ------------------------------------------------------------------
 // Bootstrap rank intervals: refit on comparables resampled with
-// replacement (seeded, B=16), reprice every row, and record each
-// row's rank across replicates. Recalibration is monotone in the
-// raw value, so raw ranks are the recalibrated ranks.
+// replacement (seeded, B=16), reprice every row under the board
+// recalibration, and record each row's rank across replicates.
 // ------------------------------------------------------------------
 
 function bootstrapRanks(
@@ -2388,6 +2419,7 @@ function bootstrapRanks(
   snapshot: Snapshot,
   stats: SnapshotStats,
   pen: Penalties,
+  recal: Recalibration | null,
 ): Map<string, { lo: number; hi: number }> {
   const out = new Map<string, { lo: number; hi: number }>();
   const usable = comparables.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0);
@@ -2410,6 +2442,7 @@ function bootstrapRanks(
     for (let k = 0; k < rows.length; k++) sampleIdx.push(Math.floor(rng() * rows.length));
     const beta = irlsFit(prep, ys, sampleIdx, pen, 'l1', { rounds: 20, tol: 0 });
     const model = unpack(spec, beta, pen);
+    model.recal = recal;
     const values = pricedBase.map((r) => ({ slug: r.slug, value: safeExp(logImplied(model, r.f, r.family, r.category)) }));
     const sorted = [...values].sort((x, y) => y.value - x.value || (x.slug < y.slug ? -1 : 1));
     sorted.forEach((v, i) => {
@@ -2542,6 +2575,7 @@ export interface RadarData {
     penalties: Penalties;
     l2_blend_weight: number;
     recal_ridge: number;
+    recal_family_lam: number;
     elasticity: { at_10m: number; at_100m: number; at_1b: number };
     family_effects: { family: string; effect: number; slope_dev: number; elasticity_100m: number; n: number }[];
     backtest: BacktestLine[];
@@ -2635,7 +2669,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   for (const fb of backtest.familyBlind) famMiss.set(fb.family, fb.typicalMultiple);
   const rankableTvls = rankable.map((p) => p.tvl_usd);
 
-  const boot = bootstrapRanks(comparables, rankable, snapshot, stats, model.penalties);
+  const boot = bootstrapRanks(comparables, rankable, snapshot, stats, model.penalties, model.recal);
 
   const rows: BoardRow[] = priced.map((r, idx) => {
     const rank = idx + 1;
@@ -2822,6 +2856,7 @@ function buildRadarData(
       penalties: model.penalties,
       l2_blend_weight: L2_BLEND_WEIGHT,
       recal_ridge: RECAL_RIDGE,
+      recal_family_lam: RECAL_FAMILY_LAM,
       elasticity: {
         at_10m: round4(elasticityAt(model, Math.log(10_000_000))),
         at_100m: round4(elasticityAt(model, Math.log(100_000_000))),

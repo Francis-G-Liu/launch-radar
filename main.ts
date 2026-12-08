@@ -1,4 +1,4 @@
-// Launch Radar v23 — entrypoint (Node 22, standard library only).
+// Launch Radar v24 — entrypoint (Node 22, standard library only).
 //
 // Pipeline: read the sealed snapshot, fit the median-ridge value
 // model on the tokenised protocols it carries, rank every rankable
@@ -10,10 +10,12 @@
 //   screenshots/  renders of the shipped page
 //   dossier.json  buildDossier output over dashboard/ + screenshots/
 //
-// v23 adds an age-by-growth-shape term and a within-family size
-// deviation to the median model, with penalties re-screened under
-// strict leave-one-out and recalibration fitted on 5-fold
-// cross-fitted blind pairs (lib/model.ts).
+// v24 keeps the v23 median model (age-by-growth-shape term and
+// within-family size deviation) and re-screens two constants
+// under strict leave-one-out: the age penalty rises to 2500 and
+// the recalibration gains one ridge-shrunk offset per family,
+// still fitted only on 5-fold cross-fitted blind pairs
+// (lib/model.ts).
 //
 // Robustness contract: the program never exits non-zero for a data
 // or filesystem reason. Bad snapshot fields are coerced, a
@@ -379,13 +381,13 @@ function main(): void {
   const cover = radar?.fit.error_dist;
   const prob = radar?.fit.probability;
   process.stdout.write(
-    `launch radar v23: ${snapshot.protocols.length} protocols, ${radar?.meta.comparables ?? 0} comparables fitted, ` +
+    `launch radar v24: ${snapshot.protocols.length} protocols, ${radar?.meta.comparables ?? 0} comparables fitted, ` +
       `${board.length} rows ranked (watchlist ${radar?.meta.watchlist_covered ?? 0}/${snapshot.watchlist.length})\n` +
-      `launch radar v23: leave-one-out median |log err| ${headline?.medianAbsLogErr ?? 'n/a'}; ` +
+      `launch radar v24: leave-one-out median |log err| ${headline?.medianAbsLogErr ?? 'n/a'}; ` +
       `relevant subset ${radar?.fit.relevant_median ?? 'n/a'}; Spearman ${headline?.spearman ?? 'n/a'}\n` +
-      `launch radar v23: 5-fold median |log err| ${fiveFold?.medianAbsLogErr ?? 'n/a'}; blind band coverage 50%=${cover?.famCover50 ?? 'n/a'} 80%=${cover?.famCover80 ?? 'n/a'}; ` +
+      `launch radar v24: 5-fold median |log err| ${fiveFold?.medianAbsLogErr ?? 'n/a'}; blind band coverage 50%=${cover?.famCover50 ?? 'n/a'} 80%=${cover?.famCover80 ?? 'n/a'}; ` +
       `AUC ${prob?.auc ?? 'n/a'} Brier ${prob?.brier ?? 'n/a'} (null ${prob?.nullBrier ?? 'n/a'})\n` +
-      `launch radar v23: wrote board.json, data.js, dashboard (${dashboardFiles.length} files), ` +
+      `launch radar v24: wrote board.json, data.js, dashboard (${dashboardFiles.length} files), ` +
       `screenshots (${screenshots.length} images) and dossier.json to ${outDir}${degraded === '' ? '' : ` [${degraded}]`}\n`,
   );
 }

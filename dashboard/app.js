@@ -373,10 +373,12 @@ function renderMethod() {
     'level itself; log tokenless age plus a missing-age indicator; the protocol\'s TVL percentile inside its category; its log-TVL ' +
     'deviation from the category median; an age-by-growth-shape interaction; and the log-TVL deviation from the family median. Family size slopes and joint family + category partial pooling (ridge-shrunk intercepts) let ' +
     'small categories borrow strength. Continuous terms are standardised on the comparables; the fit is IRLS with annealed median weights.</p>' +
-    '<p>A two-parameter median recalibration then corrects the shrinkage compression: residuals are regressed on predictions ' +
-    '(intercept + slope about the median prediction, slope ridge-shrunk by ' + esc(f.recal_ridge) + ' and clamped so the map stays increasing). ' +
+    '<p>A median recalibration then corrects the shrinkage compression: residuals are regressed on predictions ' +
+    '(intercept + slope about the median prediction, slope ridge-shrunk by ' + esc(f.recal_ridge) + ' and clamped so the map stays increasing, ' +
+    'plus one offset per family ridge-shrunk by ' + esc(f.recal_family_lam) + ' toward zero). ' +
     'It is only ever fitted on blind pairs — 5-fold cross-fitted predictions inside each training set. Board recalibration: ' +
-    (rec ? 'a ' + (rec.a >= 0 ? '+' : '') + rec.a + ', b ' + (rec.b >= 0 ? '+' : '') + rec.b + ' about ' + rec.center : 'none (too few comparables)') +
+    (rec ? 'a ' + (rec.a >= 0 ? '+' : '') + rec.a + ', b ' + (rec.b >= 0 ? '+' : '') + rec.b + ' about ' + rec.center +
+      '; family offsets ' + Object.keys(rec.familyOffset || {}).sort().map(function (k) { return esc(k) + ' ' + (rec.familyOffset[k] >= 0 ? '+' : '') + rec.familyOffset[k]; }).join(', ') : 'none (too few comparables)') +
     '. Least-squares blend weight: ' + esc(f.l2_blend_weight) + '.</p>' +
     '<h3>Penalties (fixed, screened by strict leave-one-out)</h3><pre>' + esc(JSON.stringify(pen, null, 1)) + '</pre>' +
     '<h3>Fitted coefficients (raw scale)</h3><table class="mini"><tr><th>Term</th><th class="num">Coef</th></tr>' +
