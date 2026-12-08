@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Launch Radar v21 — pre-token protocols ranked by implied value</title>
+<title>Launch Radar v22 — pre-token protocols ranked by implied value</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -11,8 +11,8 @@
 <div class="brand">
 <div class="brand-mark" aria-hidden="true"></div>
 <div>
-<h1>Launch Radar <span class="ver">v21</span></h1>
-<p class="tagline">Which pre-token protocol is worth farming next — priced as the market prices traded tokens, cross-checked against peers, evidence first.</p>
+<h1>Launch Radar <span class="ver">v22</span></h1>
+<p class="tagline">Which pre-token protocol is worth farming next — priced as the market prices traded tokens, cross-checked against seven peers, evidence first.</p>
 </div>
 </div>
 <nav class="tabs" aria-label="Views">
@@ -81,15 +81,15 @@
 <tbody id="board-body"></tbody>
 </table>
 </div>
-<button type="button" id="show-all" class="show-all">Show all rows</button>
-<p class="fineprint">Implied value is this entry's own claim — what the token would be worth if the record stayed as it is, not a prediction of issuance. Read bands and rank ranges, not point ranks. Every row opens to scenarios, triggers, a peer cross-check, risk flags and a costed farm checklist.</p>
+<p class="hint">Select any row for its detail view: value waterfall, seven peers, scenarios, invalidation triggers, risk flags and the dated farm checklist. Implied value is this entry's own claim — what a token would be worth if the protocol's record stayed as it is. It does not predict whether or when a token is issued, and "records no token" describes the DefiLlama record, not proof that none exists.</p>
 </section>
 <section id="view-detail" class="view hidden" aria-label="Protocol detail"></section>
-<section id="view-checklist" class="view hidden" aria-label="Farm checklist"></section>
 <section id="view-analysis" class="view hidden" aria-label="Analysis"></section>
 <section id="view-method" class="view hidden" aria-label="Method"></section>
 </main>
-<footer class="footer" id="footer"></footer>
+<footer class="foot">
+<p>Launch Radar v22 · Sealed DefiLlama snapshot (see Method for provenance) · Median-ridge value model with cross-fitted recalibration · Every number on this page is recomputed by the shipped program from the snapshot; two runs write identical bytes.</p>
+</footer>
 <script src="../data.js"></script>
 <script src="app.js"></script>
 </body>
